@@ -17,7 +17,7 @@ def context_for(job,stage,budget):
     if job['steps']:
         prior=job['steps']
         # Draft is more important than plan and commentary.
-        order=([1,2,0] if stage==3 else [1,0] if stage==2 else [0])
+        order=([3,1,2,0] if stage>=4 else [1,2,0] if stage==3 else [1,0] if stage==2 else [0])
         for i in order:
             if i>=len(prior):continue
             s=prior[i]; text=s['role']+':\n'+s['text']+'\n'
@@ -30,6 +30,13 @@ def checks(job):
     for criterion in job.get('criteria',[]):
         # Explicit literal criteria, not inferred semantic truth.
         result.append({'check':'Required literal: '+criterion,'passed':criterion.casefold() in out.casefold(),'scope':'Case-insensitive literal match only'})
+    if job.get('team')=='research' and not job.get('inputs'):
+        # Narrow heuristic: unexpected decimals/percentages in a research plan
+        # without supplied measurements. Integer list numbers are ignored.
+        pattern=r'(?<![\w.])\d+(?:[.,]\d+%?|\s*%)(?!\w)'
+        supplied={x.replace(' ','') for x in re.findall(pattern,job['goal'])}
+        unexpected={x.replace(' ','') for x in re.findall(pattern,out)}-supplied
+        result.append({'check':'No unsupported numerical measurements','passed':not unexpected,'scope':'Heuristic for decimals/percentages absent from the request and no source files; not a fact checker','unexpected':sorted(unexpected)})
     if job['steps'][-1].get('truncated'):
         result.append({'check':'Complete generation','passed':False,'scope':'Model reached token limit'})
     return result

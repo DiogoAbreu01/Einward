@@ -14,6 +14,18 @@ class ReleaseTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as t,patch.object(e,'DATA',pathlib.Path(t)),patch.object(e,'ART',pathlib.Path(t)):
             j=e.make_job('creator','tagline','local','eco',criteria=['privacy']);e.execute(j,lambda *a:self.result('missing'))
             self.assertEqual(len(j['steps']),4);self.assertFalse(j['repair_attempt']['accepted']);self.assertEqual(j['verification']['quality'],'needs_revision')
+    def test_research_numbers(self):
+        import workflow_quality as q
+        j=e.make_job('research','Plan a classifier study with 80% training','local','eco')
+        j['steps']=[self.result('Training: 80%. Accuracy: 0.92.')]
+        self.assertFalse(q.checks(j)[0]['passed'])
+        j['steps']=[self.result('Training: 80%. Measure accuracy later.')]
+        self.assertTrue(q.checks(j)[0]['passed'])
+    def test_repair_sees_final(self):
+        import workflow_quality as q
+        j=e.make_job('creator','tagline','local','eco')
+        j['steps']=[dict(self.result(x),role='agent') for x in ['plan','draft','review','FINAL TO REPAIR']]
+        self.assertIn('FINAL TO REPAIR',q.context_for(j,4,4300))
     def test_gguf(self):
         with tempfile.TemporaryDirectory() as t:
             p=pathlib.Path(t)/'demo.gguf';p.write_bytes(b'GGUF'+struct.pack('<IQQ',3,12,5))

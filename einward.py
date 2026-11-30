@@ -91,8 +91,8 @@ def execute(job,gen=generate):
             failed=[c['check'] for c in quality.checks(job) if not c['passed']]
             if failed and not job.get('cancel'):
                 job['active']='Acceptance repair';save(job)
-                correction=quality.context_for(job,3,budget)
-                result=gen(job['model'],'Acceptance repair','Return only the corrected deliverable. Missing requirements: '+ '; '.join(failed),correction,job['mode'])
+                correction=quality.context_for(job,4,budget)
+                result=gen(job['model'],'Acceptance repair','Return only the corrected deliverable. Remove unsupported measurements, preserve any user-supplied numbers, and satisfy these failed checks: '+ '; '.join(failed),correction,job['mode'])
                 original=job['steps'][-1]
                 job['steps'].append(dict(result,role='Acceptance repair'))
                 if sum(not c['passed'] for c in quality.checks(job))>=len(failed):
