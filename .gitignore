@@ -12,3 +12,7 @@ deliveries/
 *.spec
 .env
 .env.*
+
+/audit-*.json
+/patch_*.py
+/upgrade_v*.py

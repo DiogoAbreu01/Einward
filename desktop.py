@@ -4,13 +4,15 @@ from tkinter import ttk, filedialog, messagebox
 import threading, queue, json, shutil, time
 from pathlib import Path
 import einward as core
+import model_manager as manager
+import memory_planner as planner
 
 BG='#0B1020'; PANEL='#141D31'; EDGE='#293956'; TEXT='#F1F5F9'; MUTED='#ACBAD2'; BLUE='#78B7FF'; VIOLET='#B8A6FF'; TEAL='#2DD4BF'
 DESCRIPTIONS={'developer':'Software & code','research':'Science & evidence','business':'Strategy & operations','creator':'Content & marketing','auditor':'Quality & risk','data':'Data & automation','universal':'General missions'}
 class App:
     def __init__(self,root):
-        self.root=root; self.q=queue.Queue(); self.team='developer'; self.job=None; self.selected=None; self.models=[]; self.files=[]; self.running=False; self.refreshing=False; self.buttons={}; self.history=[]
-        root.title('Einward | Local Intelligence'); root.geometry('1180x790'); root.minsize(800,600); root.configure(bg=BG)
+        self.root=root; self.q=queue.Queue(); self.team='developer'; self.job=None; self.selected=None; self.models=[]; self.files=[]; self.running=False; self.refreshing=False; self.pulling=False; self.pull_cancel=False; self.buttons={}; self.history=[]
+        root.title('Einward | Local Intelligence'); root.geometry('1180x850'); root.minsize(800,600); root.configure(bg=BG)
         root.option_add('*Font',('Segoe UI',10))
         style=ttk.Style(root); style.theme_use('clam')
         style.configure('TCombobox',fieldbackground=PANEL,background=EDGE,foreground=TEXT,arrowcolor=BLUE,padding=7)
@@ -32,6 +34,7 @@ class App:
             b.grid(row=i//3,column=i%3,sticky='nsew',padx=3,pady=3);self.buttons[key]=b
         task=self.panel(left,'02  /  Defina sua missão',expand=True)
         self.goal=tk.Text(task,height=5,bg=BG,fg=TEXT,insertbackground=TEXT,relief='flat',wrap='word',padx=10,pady=9,highlightthickness=1,highlightbackground=EDGE,undo=True);self.goal.pack(fill='both',expand=True)
+        self.label(task,'Critérios literais (separe por ;, opcional)',MUTED,9,PANEL).pack(anchor='w',pady=(5,0));self.criteria=tk.Entry(task,bg=BG,fg=TEXT,insertbackground=TEXT,relief='flat');self.criteria.pack(fill='x',ipady=5)
         fields=tk.Frame(task,bg=PANEL);fields.pack(fill='x',pady=(10,0));fields.columnconfigure(0,weight=3);fields.columnconfigure(1,weight=2)
         self.label(fields,'Modelo local',MUTED,10,PANEL).grid(row=0,column=0,sticky='w');self.label(fields,'Perfil',MUTED,10,PANEL).grid(row=0,column=1,sticky='w',padx=(8,0))
         self.model=ttk.Combobox(fields,state='readonly');self.model.grid(row=1,column=0,sticky='ew')
@@ -41,7 +44,10 @@ class App:
         self.runbtn=self.btn(task,'INICIAR MISSÃO  →',self.start,BLUE,'#101728');self.runbtn.pack(fill='x',pady=(10,0));self.runbtn.configure(state='disabled')
         hw=self.panel(right,'Motor local')
         self.hw=self.label(hw,'Detectando hardware…',TEXT,12,PANEL);self.hw.pack(anchor='w')
-        self.btn(hw,'Atualizar modelos',self.refresh).pack(anchor='w',pady=(8,0))
+        tools=tk.Frame(hw,bg=PANEL);tools.pack(fill='x',pady=(8,0))
+        self.btn(tools,'Atualizar modelos',self.refresh).pack(side='left')
+        self.btn(tools,'Gerenciar modelos',self.manage_models).pack(side='left',padx=5)
+        self.btn(tools,'GGUF',self.inspect_model).pack(side='left')
         flow=self.panel(right,'03  /  Atividade da equipe',expand=True)
         self.roles=self.label(flow,'',MUTED,10,PANEL);self.roles.pack(anchor='w')
         self.progress=ttk.Progressbar(flow,maximum=4,mode='determinate');self.progress.pack(fill='x',pady=9)
@@ -85,10 +91,10 @@ class App:
     def clear_files(self):
         if not self.running:self.files=[];self.filelabel.configure(text='Nenhum arquivo selecionado')
     def start(self):
-        if self.running:return
+        if self.running or self.pulling:return
         try:
             name=self.model.get();mode=self.mode.get();goal=self.goal.get('1.0','end').strip()
-            core.allowed_model(name,self.models,mode);self.job=core.make_job(self.team,goal,name,mode,list(self.files))
+            core.allowed_model(name,self.models,mode);self.job=core.make_job(self.team,goal,name,mode,list(self.files),[x.strip() for x in self.criteria.get().split(';') if x.strip()])
         except Exception as ex:messagebox.showwarning('Einward',str(ex));return
         self.running=True;self.selected=self.job;self.runbtn.configure(state='disabled');self.cancelbtn.configure(state='normal');self.status.configure(text='Iniciando…')
         def worker():
@@ -98,18 +104,24 @@ class App:
     def cancel(self):
         if self.running:self.job['cancel']=True;self.cancelbtn.configure(state='disabled')
     def render(self,j):
-        steps=list(j.get('steps',[]));self.progress['value']=len(steps);self.status.configure(text=j['status']+'  ·  '+str(j.get('active') or ''),fg=TEAL if j['status']!='failed' else '#FBBF84')
+        steps=list(j.get('steps',[]));self.progress['maximum']=max(4,len(steps));self.progress['value']=len(steps);self.status.configure(text=j['status']+'  ·  '+str(j.get('active') or ''),fg=TEAL if j['status']!='failed' else '#FBBF84')
         parts=[]
         for s in steps:parts.append(s['role'].upper()+'  /  '+str(s['seconds'])+' s\n'+s['text'])
         if j.get('error'):parts.append('ERROR: '+j['error'])
         if j.get('verification'):
-            parts.append('AUDITORIA  /  Revisão humana necessária\n'+'\n'.join(('PASS' if c['passed'] else 'FAIL')+' · '+c['check']+' · '+c['scope'] for c in j['verification']['checks']))
+            parts.append('AUDITORIA  /  '+j['verification']['quality']+'\n'+'\n'.join(('PASS' if c['passed'] else 'FAIL')+' · '+c['check']+' · '+c['scope'] for c in j['verification']['checks']))
         txt='\n\n'.join(parts);self.output.configure(state='normal');self.output.delete('1.0','end');self.output.insert('1.0',txt);self.output.configure(state='disabled');self.output.see('end')
     def tick(self):
         while not self.q.empty():
-            _,(models,err)=self.q.get_nowait();self.refreshing=False;self.models=models;old=self.model.get();names=[x['name'] for x in models];self.model['values']=names
+            kind,payload=self.q.get_nowait()
+            if kind=='pull_status':
+                if hasattr(self,'pull_status') and self.pull_status.winfo_exists():self.pull_status.configure(text=payload)
+                continue
+            if kind=='pull_done':
+                self.pulling=False;self.refresh();self.health.configure(text=payload);continue
+            models,err=payload;self.refreshing=False;self.models=models;old=self.model.get();names=[x['name'] for x in models];self.model['values']=names
             if old in names:self.model.set(old)
-            elif names:self.model.set(next((n for n in names if n=='qwen3:1.7b'),names[0]))
+            elif names:self.model.set(manager.recommended(models,core.memory()['free_gib']) or names[0])
             else:self.model.set('')
             self.health.configure(text='● Motor local conectado' if not err else 'Ollama indisponível',fg=TEAL if not err else '#FBBF84')
             if err:self.status.configure(text='Instale/inicie o Ollama para usar as equipes.')
@@ -118,8 +130,39 @@ class App:
             sig=(self.selected.get('status'),self.selected.get('active'),len(self.selected.get('steps',[])))
             if getattr(self,'sig',None)!=sig:self.sig=sig;self.render(self.selected)
         if self.running and self.job.get('status') in ('completed','failed','cancelled'):self.running=False;self.cancelbtn.configure(state='disabled')
-        self.runbtn.configure(state='normal' if self.models and not self.running else 'disabled')
+        self.runbtn.configure(state='normal' if self.models and not self.running and not self.pulling else 'disabled')
         self.root.after(350,self.tick)
+    def inspect_model(self):
+        if self.running or self.pulling:return
+        f=filedialog.askopenfilename(title='Analisar modelo GGUF (sem carregar)',filetypes=[('GGUF','*.gguf')])
+        if not f:return
+        try:
+            m=core.memory();r=planner.inspect_gguf(f,m['free_gib'],m['total_gib'],core.MODES[self.mode.get()][0])
+            messagebox.showinfo('Pré-análise GGUF',f"{r['name']}\nPesos: {r['weights_gib']} GiB\nOrçamento conservador: {r['available_gib']} GiB\n"+('Elegível para avaliação controlada.' if r['eligible'] else 'Bloqueado por orçamento de memória.')+'\nNão é uma garantia de inferência.')
+        except Exception as ex:messagebox.showwarning('GGUF',str(ex))
+    def manage_models(self):
+        if self.running or self.pulling:return
+        win=tk.Toplevel(self.root);win.title('Einward | Modelos locais');win.geometry('570x330');win.configure(bg=BG)
+        self.label(win,'Biblioteca de modelos',TEXT,18).pack(anchor='w',padx=16,pady=12)
+        self.label(win,'Download pelo Ollama oficial. Sem API paga. Tamanhos estimados.',MUTED,10).pack(anchor='w',padx=16)
+        sel=ttk.Combobox(win,state='readonly',values=list(manager.CATALOG));sel.set('qwen3:1.7b');sel.pack(fill='x',padx=16,pady=10)
+        self.pull_status=self.label(win,'Selecione um modelo.',TEAL,10);self.pull_status.pack(anchor='w',padx=16)
+        def begin():
+            name=sel.get(); size,ram,tier=manager.CATALOG[name]
+            if core.memory()['total_gib']+0.5<ram:
+                messagebox.showwarning('Einward','Hardware abaixo do perfil recomendado.');return
+            if not messagebox.askyesno('Download','Baixar '+name+' (~'+str(size)+' GiB)?'):return
+            self.pulling=True;self.pull_cancel=False;download.configure(state='disabled')
+            def worker():
+                try:
+                    ok=manager.pull(name,lambda status,n,total:self.q.put(('pull_status',status+(' · '+str(int(100*n/total))+'%' if total else ''))),lambda:self.pull_cancel)
+                    msg='Download concluído.' if ok else 'Download cancelado.'
+                except Exception as ex:msg='Falha no download: '+str(ex)
+                self.q.put(('pull_done',msg));self.q.put(('pull_status',msg))
+            threading.Thread(target=worker,daemon=True).start()
+        download=self.btn(win,'Baixar modelo',begin,BLUE,BG);download.pack(anchor='w',padx=16,pady=12)
+        self.btn(win,'Cancelar download',lambda:setattr(self,'pull_cancel',True)).pack(anchor='w',padx=16)
+        self.btn(win,'Obter Ollama oficial',lambda:__import__('webbrowser').open('https://ollama.com/download/windows')).pack(anchor='w',padx=16,pady=8)
     def open_history(self):
         if self.running:return
         win=tk.Toplevel(self.root);win.title('Einward | Histórico');win.configure(bg=BG);win.geometry('680x420')
@@ -136,7 +179,7 @@ class App:
         import os
         os.startfile(str(core.ART))
     def close(self):
-        if self.running:
+        if self.running or self.pulling:
             messagebox.showinfo('Einward','Cancele a missão e aguarde a etapa atual terminar antes de fechar.');return
         self.root.destroy()
 def main():
@@ -148,5 +191,5 @@ def main():
         mutex=kernel.CreateMutexW(None,False,'Local\\EinwardNativeClient')
         if not mutex or ctypes.get_last_error()==183:
             root.withdraw();messagebox.showinfo('Einward','O aplicativo já está aberto.');root.destroy();return
-    app=App(root);root.mainloop()
+    core.recover_interrupted();app=App(root);root.mainloop()
 if __name__=='__main__':main()

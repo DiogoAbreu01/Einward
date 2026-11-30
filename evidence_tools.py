@@ -1,4 +1,4 @@
-import ast,csv,hashlib,io,json,re,statistics
+import ast,csv,hashlib,io,json,re,statistics,math
 from pathlib import Path
 MAX_SOURCE=65536
 def evidence(items):
@@ -18,7 +18,12 @@ def evidence(items):
                             v=float(r[c])
                             if abs(v)!=float('inf') and v==v: vals.append(v)
                         except (TypeError,ValueError,KeyError): pass
-                    if vals: nums[c]={'count':len(vals),'sum':sum(vals),'mean':statistics.mean(vals),'min':min(vals),'max':max(vals)}
+                    if vals:
+                        try:
+                            total=math.fsum(vals); avg=statistics.mean(vals)
+                            if not math.isfinite(total) or not math.isfinite(avg):raise OverflowError('Nonfinite aggregate')
+                            nums[c]={'count':len(vals),'sum':total,'mean':avg,'min':min(vals),'max':max(vals)}
+                        except (ValueError,OverflowError):f['parse_error']='Nonfinite aggregate in column '+str(c)
                 f['numeric']=nums
             except (csv.Error,ValueError,OverflowError) as ex:f['parse_error']=str(ex)
         elif suffix=='.json':
@@ -27,7 +32,8 @@ def evidence(items):
             except ValueError:f['parse_error']='Invalid or truncated JSON'
         elif suffix=='.py':
             try:ast.parse(text);f['python_syntax']=True
-            except (SyntaxError,ValueError):f['python_syntax']=False
+            except SyntaxError as ex:f['python_syntax']=False;f['syntax_diagnostic']={'message':ex.msg,'line':ex.lineno,'column':ex.offset}
+            except ValueError as ex:f['python_syntax']=False;f['syntax_diagnostic']={'message':str(ex)}
         facts.append(f)
     return facts
 def deliver(root,job):
@@ -55,6 +61,6 @@ def validate(job):
     if job.get('team')=='developer' and re.search(r'\b(python|código|codigo|code|function|função)\b',job['goal'],re.I):
         add('Concrete artifact present',bool(re.search(fence+r'[^\n]*\n',out)),'Presence of fenced artifact, not semantic quality')
     for f in job.get('evidence',[]):
-        if 'parse_error' in f:add('Input '+f['file'],False,f['parse_error'])
-        if 'python_syntax' in f:add('Input syntax '+f['file'],f['python_syntax'],'Static parse only')
+        if 'parse_error' in f:add('Input '+f['file'],False,f['parse_error']);checks[-1]['category']='input_finding'
+        if 'python_syntax' in f:add('Input syntax '+f['file'],f['python_syntax'],'Static parse only');checks[-1]['category']='input_finding'
     return {'checks':checks,'quality':'requires_human_review','note':'No generated code executed. Model review is not independent proof.'}
