@@ -3,3 +3,6 @@
 - Functional: native Windows build, seven roles-based teams, local model discovery, deterministic evidence, file import/export and restart recovery.
 - Required before paid 1.0: validate all seven teams across representative tasks with independently scored results, not keyword checks alone; test low-memory and interruption scenarios; test on clean Windows machines with AMD/NVIDIA/Intel/CPU-only; confirm model licenses and third-party notices; code-sign installer and binaries; establish update, refund, privacy, support and security processes; verify actual 35B offload throughput and memory safety before advertising this feature.
 - Current limitations: model downloads depend on Ollama; no unrestricted autonomous code execution; no custom model paging; no product license assigned. Beta only.
+
+## 0.13 quality controls
+Output contracts, schema-constrained direct Ollama delivery, independent validation, bounded repair, and a deterministic simple gross-margin tool are implemented. The Portuguese synthetic suite remains a small regression set, not commercial certification. General financial advice, legal compliance, security of offline activation, installer signing, and independent hardware/user trials remain release gates. The beta remains unlocked; no payment provider, commercial terms or production signing keys have been configured.

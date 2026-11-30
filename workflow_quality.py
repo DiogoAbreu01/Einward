@@ -1,6 +1,7 @@
 """Acceptance criteria, deterministic evidence and bounded local workflows."""
 import ast, hashlib, json, re
 import arithmetic_verifier as arithmetic
+import output_contract as contract
 from pathlib import Path
 def context_for(job,stage,budget):
     # Always retain the mission and recent draft; do not silently truncate the goal.
@@ -10,6 +11,9 @@ def context_for(job,stage,budget):
     out='MISSION (user request):\n'+mission+'\n'
     if job.get('arithmetic_spec'):out+='ARITHMETIC TEST SPEC (user supplied):\n'+json.dumps(job['arithmetic_spec'],ensure_ascii=False)+'\n'
     if job.get('sandbox_spec'):out+='ISOLATED TEST FUNCTION (expected values withheld from model): '+job['sandbox_spec']['function']+'\n'
+    if job.get('output_contract'):
+        out+='OUTPUT CONTRACT: '+json.dumps(job['output_contract'],ensure_ascii=False)+'\nPreserve exact key names and format. Never translate keys.\n'
+        if job['output_contract'].get('finance'):out+='COMPUTED FINANCIAL VALUES: '+json.dumps(contract.financial(job['output_contract']['finance']),ensure_ascii=False)+'\n'
     if job.get('criteria'):out+='ACCEPTANCE CRITERIA:\n'+'\n'.join(job['criteria'])+'\n'
     if len(out)>budget//2:raise ValueError('Mission and acceptance criteria too long for this context profile; select a larger profile.')
     left=budget-len(out)
@@ -34,6 +38,7 @@ def context_for(job,stage,budget):
     return out
 def checks(job):
     result=[]; out=job['steps'][-1]['text']
+    result.extend(contract.checks(out,job.get('output_contract',{})))
     for criterion in job.get('criteria',[]):
         # Explicit literal criteria, not inferred semantic truth.
         result.append({'check':'Required literal: '+criterion,'passed':criterion.casefold() in out.casefold(),'scope':'Case-insensitive literal match only'})

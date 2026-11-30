@@ -15,12 +15,13 @@ from team_memory import Memory
 import role_router as router
 import team_workflow as workflows
 import update_check as updates
+import output_contract as contracts
 
 BG='#0B1020'; PANEL='#141D31'; EDGE='#293956'; TEXT='#F1F5F9'; MUTED='#ACBAD2'; BLUE='#78B7FF'; VIOLET='#B8A6FF'; TEAL='#2DD4BF'
 DESCRIPTIONS={'developer':'Software & code','research':'Science & evidence','business':'Strategy & operations','creator':'Content & marketing','auditor':'Quality & risk','data':'Data & automation','universal':'General missions'}
 class App:
     def __init__(self,root):
-        self.root=root; self.q=queue.Queue(); self.team='developer'; self.job=None; self.selected=None; self.models=[]; self.files=[]; self.running=False; self.refreshing=False; self.pulling=False; self.pull_cancel=False; self.arithmetic_spec=None; self.sandbox_spec=None; self.memory_ids=[]; self.role_models={}; self.tool_plan=[]; self.planning=False; self.backend_config=None; self.mission_thread=None; self.buttons={}; self.history=[]; self.update_busy=False; self.onboarding=core.ROOT/'onboarding-v1.json'
+        self.root=root; self.q=queue.Queue(); self.team='developer'; self.job=None; self.selected=None; self.models=[]; self.files=[]; self.running=False; self.refreshing=False; self.pulling=False; self.pull_cancel=False; self.arithmetic_spec=None; self.sandbox_spec=None; self.memory_ids=[]; self.role_models={}; self.output_contract=None; self.tool_plan=[]; self.planning=False; self.backend_config=None; self.mission_thread=None; self.buttons={}; self.history=[]; self.update_busy=False; self.onboarding=core.ROOT/'onboarding-v1.json'
         root.title('Einward | Local Intelligence'); root.geometry('1180x850'); root.minsize(800,600); root.configure(bg=BG)
         root.option_add('*Font',('Segoe UI',10))
         style=ttk.Style(root); style.theme_use('clam')
@@ -56,7 +57,9 @@ class App:
         self.btn(toolrow,'Sandbox Python',self.set_sandbox).pack(side='left',padx=5)
         self.btn(toolrow,'Memória',self.manage_memory).pack(side='left',padx=5)
         self.btn(toolrow,'Modelos por agente',self.set_role_models).pack(side='left',padx=5)
-        self.btn(task,'Orquestrar várias equipes',self.configure_workflow).pack(anchor='w',pady=(4,0))
+        workflowrow=tk.Frame(task,bg=PANEL);workflowrow.pack(fill='x',pady=(4,0))
+        self.btn(workflowrow,'Orquestrar várias equipes',self.configure_workflow).pack(side='left')
+        self.btn(workflowrow,'Contrato de saída',self.set_contract).pack(side='left',padx=5)
         self.filelabel=self.label(task,'Nenhum arquivo selecionado',MUTED,9,PANEL);self.filelabel.pack(anchor='w',pady=(5,0))
         self.runbtn=self.btn(task,'INICIAR MISSÃO  →',self.start,BLUE,'#101728');self.runbtn.pack(fill='x',pady=(10,0));self.runbtn.configure(state='disabled')
         hw=self.panel(right,'Motor local')
@@ -114,7 +117,7 @@ class App:
         return tk.Button(p,text=text,command=action,bg=bg,fg=fg,activebackground=VIOLET,activeforeground=BG,disabledforeground=MUTED,relief='flat',padx=10,pady=7,cursor='hand2')
     def choose(self,key):
         if self.running:return
-        if self.team!=key:self.memory_ids=[];self.role_models={}
+        if self.team!=key:self.memory_ids=[];self.role_models={};self.output_contract=None
         self.team=key
         for k,b in self.buttons.items():b.configure(bg='#20365A' if k==key else BG,highlightbackground=BLUE if k==key else EDGE)
         self.roles.configure(text='  →  '.join(core.TEAMS[key][2:])+'\n→  Delivery editor',wraplength=400)
@@ -170,6 +173,22 @@ class App:
         propose_btn=self.btn(win,'Sugerir com IA',propose);propose_btn.pack(side='left',padx=10,pady=10)
         self.btn(win,'Autorizar plano',save_tools,BLUE,BG).pack(side='left',padx=14,pady=10)
         self.btn(win,'Remover plano',lambda:(setattr(self,'tool_plan',[]),win.destroy())).pack(side='left',pady=10)
+    def set_contract(self):
+        if self.running or self.planning:return
+        win=tk.Toplevel(self.root);win.title('Contrato de saída');win.geometry('680x490');win.configure(bg=BG)
+        self.label(win,'Validação estruturada',TEXT,16).pack(anchor='w',padx=14,pady=10)
+        self.label(win,'JSON: chaves e tipos exatos; limite de palavras; cálculo financeiro opcional.',MUTED,10).pack(anchor='w',padx=14)
+        box=tk.Text(win,bg=PANEL,fg=TEXT,insertbackground=TEXT,wrap='word');box.pack(fill='both',expand=True,padx=14,pady=10)
+        spec=self.output_contract if self.output_contract is not None else contracts.infer(self.goal.get('1.0','end'),self.team)
+        box.insert('1.0',json.dumps(spec,ensure_ascii=False,indent=2))
+        def save():
+            try:self.output_contract=contracts.validate(contracts.read_json(box.get('1.0','end')));win.destroy()
+            except Exception as ex:messagebox.showwarning('Contrato',str(ex),parent=win)
+        def finance():
+            box.delete('1.0','end');box.insert('1.0',json.dumps({'json_fields':{k:'number' for k in contracts.FIN_FIELDS},'finance':{'unit_cost':0,'unit_price':1,'quantity':1}},indent=2))
+        self.btn(win,'Modelo financeiro (edite valores)',finance).pack(anchor='w',padx=14)
+        self.btn(win,'Salvar contrato',save,BLUE,BG).pack(side='left',padx=14,pady=10)
+        self.btn(win,'Voltar à detecção automática',lambda:(setattr(self,'output_contract',None),win.destroy())).pack(side='left',pady=10)
     def configure_workflow(self):
         if self.running or self.planning or self.pulling:return
         if self.backend_config:messagebox.showinfo('Workflow','Fluxos multi-equipe usam Ollama nesta beta.');return
@@ -298,9 +317,11 @@ class App:
             else:
                 core.allowed_model(name,self.models,mode)
                 router.validate(self.role_models,self.models)
-            self.job=core.make_job(self.team,goal,name,mode,list(self.files),[x.strip() for x in self.criteria.get().split(';') if x.strip()],self.arithmetic_spec if self.team=='developer' else None,self.tool_plan,self.sandbox_spec if self.team=='developer' else None,list(self.memory_ids),self.role_models if not self.backend_config else {})
+            self.job=core.make_job(self.team,goal,name,mode,list(self.files),[x.strip() for x in self.criteria.get().split(';') if x.strip()],self.arithmetic_spec if self.team=='developer' else None,self.tool_plan,self.sandbox_spec if self.team=='developer' else None,list(self.memory_ids),self.role_models if not self.backend_config else {},self.output_contract)
         except Exception as ex:messagebox.showwarning('Einward',str(ex));return
         config=self.backend_config;job=self.job;job['backend']='llama.cpp' if config else 'ollama'
+        if job.get('output_contract',{}).get('finance'):
+            if not messagebox.askyesno('Confirmar cálculo financeiro','Usar estes valores unitários e quantidade?\n'+json.dumps(job['output_contract']['finance'],ensure_ascii=False,indent=2)):return
         if job.get('role_models') and not config:
             if not messagebox.askyesno('Alternância de modelos','Esta missão poderá descarregar modelos usados por ela no Ollama. Não use outros clientes Ollama simultaneamente. Continuar?'):return
         if job.get('tool_plan'):
@@ -311,7 +332,7 @@ class App:
             if config:messagebox.showwarning('Sandbox','Nesta beta use Ollama para testes Docker; evite concorrência de memória com GGUF.');return
             if not messagebox.askyesno('Execução isolada','Autorizar execução do Python gerado em um contêiner local sem rede e sem volumes? O isolamento não é garantia absoluta.'):return
             job['sandbox_approved']=True
-        self.memory_ids=[]
+        self.memory_ids=[];self.output_contract=None
         self.running=True;self.selected=self.job;self.runbtn.configure(state='disabled');self.cancelbtn.configure(state='normal');self.status.configure(text='Iniciando…')
         def worker():
             try:

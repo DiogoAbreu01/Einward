@@ -1,9 +1,12 @@
-# Einward 0.12.0 beta
+# Einward 0.13.0 beta
 Native Windows local multi-agent application. Seven teams. No browser UI or paid inference API.
 ## Install
 Use EinwardSetup.exe (unsigned, per-user installer), or extract the complete portable ZIP and open Einward.exe. Install/start Ollama separately, or explicitly choose a trusted compatible llama-server.exe and GGUF file using the experimental backend selector. Download a local model in the app. Python is bundled; no models are distributed. Packaged versions store data in %LOCALAPPDATA%\Einward\data. Previous portable beta data is not automatically migrated.
 ## First run and updates
 The first-run guide explains model setup, available RAM, privacy limitations and a sample mission. Reopen it from Ajuda / início. The version button explicitly asks permission to check the public GitHub releases API. It displays the newer release and published installer digest, and can open the official release page. No automatic download, installation, telemetry or mission upload. The displayed digest is not a digital signature.
+## Output contracts
+The new Contrato de saída dialog accepts exact JSON field names and primitive types, whole-word requirements, a word limit, and plain-text/single-line constraints. A narrow Portuguese prompt parser recognizes some explicit instructions; review inferred contracts or set them manually. Direct Ollama final generation receives a JSON schema when applicable; routed/GGUF generation receives prompt constraints and the same independent checks. A bounded repair is attempted when checks fail. Passing a schema is not proof of correctness.
+For a simple gross-margin calculation, confirm unit cost, unit price and quantity. The Decimal-based calculator derives revenue, total cost, gross profit and percentage gross margin (profit/revenue, rounded to six decimal places), with an audit record. The deterministic renderer produces those four fields, not a general financial forecast. No taxes or additional expenses are assumed. Other financial calculations require explicit tools or review.
 ## Local tools
 Attach source files, open Ferramentas autorizadas and enter a JSON array of operations or ask the local AI to suggest one. Suggestions are validated and shown for explicit authorization before execution. Each mission with a tool plan requires confirmation of the actual attached filenames and operations. The source index is zero-based. Only the selected attached files are used; a model cannot authorize or invoke arbitrary system commands.
 - csv_select: source, columns (array of column names)

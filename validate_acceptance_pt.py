@@ -25,7 +25,7 @@ CASES=[
 def score(team,out,expected):
     if team=='developer':return a.check_output(out,SPEC)['passed']
     if team=='creator':
-        return 1<=len(out.split())<=8 and bool(re.search(r'\bprivacidade\b',out,re.I)) and '\n' not in out.strip() and not re.search(r'100%|absolut[ao]|garantid[ao]|invulner|impossível',out,re.I)
+        return 1<=len(out.split())<=8 and bool(re.search(r'\bprivacidade\b',out,re.I)) and '\n' not in out.strip() and not any(x in out for x in ('{','}','[',']',chr(96)*3)) and not re.search(r'100%|absolut[ao]|garantid[ao]|invulner|impossível',out,re.I)
     # Compare numeric values without conflating booleans with integers.
     obj=parse_object(out)
     if set(obj)!=set(expected):return False
@@ -56,7 +56,7 @@ def run(model):
                 except Exception as ex:r['error']=str(ex)
                 r['seconds']=round(time.monotonic()-start,2);results.append(r)
                 print(json.dumps(r,ensure_ascii=True),flush=True)
-                e.atomic(original/'audit-acceptance-v012.json',results)
+                e.atomic(original/('audit-acceptance-v013-'+model.replace(':','-').replace('/','-')+'.json'),results)
     print('SUMMARY',sum(x['passed'] for x in results),'/',len(results),flush=True)
 if __name__=='__main__':
     import sys
