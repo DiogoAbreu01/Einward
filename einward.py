@@ -7,7 +7,7 @@ import bounded_tools as tools
 ROOT=(Path(os.environ.get('LOCALAPPDATA',str(Path.home())))/'Einward'/'data') if getattr(sys,'frozen',False) else Path(__file__).resolve().parent
 ROOT.mkdir(parents=True,exist_ok=True)
 ASSETS=Path(getattr(sys,'_MEIPASS',ROOT))
-VERSION='0.6.0-beta'
+VERSION='0.7.0-beta'
 ART=ROOT/'deliveries'; ART.mkdir(exist_ok=True)
 DATA=ROOT/'missions'; DATA.mkdir(exist_ok=True)
 WORK=ROOT/'workspace'; WORK.mkdir(exist_ok=True)
@@ -103,6 +103,8 @@ def execute(job,gen=generate):
                 if sum(not c['passed'] for c in quality.checks(job))>=len(failed):
                     job['steps'].pop();job['repair_attempt']={'accepted':False,'result':result}
                 else:job['repair_attempt']={'accepted':True,'original_sha256':original['sha256']}
+            if job.get('cancel'):
+                job['status']='cancelled';return
             job['verification']=ev.validate(job)
             job['verification']['checks']+=quality.checks(job)
             job['verification']['quality']='needs_revision' if any(not c['passed'] and c.get('category')!='input_finding' for c in job['verification']['checks']) else 'requires_human_review'
@@ -114,7 +116,7 @@ def execute(job,gen=generate):
                 report=ART/job['id']/'computed-evidence.md'; report.write_text(quality.evidence_report(job['evidence']),encoding='utf-8')
                 job['artifacts'].append({'name':report.name,'bytes':report.stat().st_size,'sha256':hashlib.sha256(report.read_bytes()).hexdigest()})
             job['status']='completed'
-    except Exception as e: job['status']='failed'; job['error']=str(e)
+    except Exception as e: job['status']='cancelled' if job.get('cancel') else 'failed'; job['error']=str(e)
     finally:
         job['active']=None; job['finished']=time.time(); save(job)
         if job['status']=='completed': (DATA/(job['id']+'.md')).write_text(job['steps'][-1]['text'],encoding='utf-8')

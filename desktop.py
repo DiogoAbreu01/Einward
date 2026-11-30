@@ -8,12 +8,13 @@ import model_manager as manager
 import memory_planner as planner
 import arithmetic_verifier as arithmetic
 import bounded_tools as tools
+from llama_backend import LocalBackend
 
 BG='#0B1020'; PANEL='#141D31'; EDGE='#293956'; TEXT='#F1F5F9'; MUTED='#ACBAD2'; BLUE='#78B7FF'; VIOLET='#B8A6FF'; TEAL='#2DD4BF'
 DESCRIPTIONS={'developer':'Software & code','research':'Science & evidence','business':'Strategy & operations','creator':'Content & marketing','auditor':'Quality & risk','data':'Data & automation','universal':'General missions'}
 class App:
     def __init__(self,root):
-        self.root=root; self.q=queue.Queue(); self.team='developer'; self.job=None; self.selected=None; self.models=[]; self.files=[]; self.running=False; self.refreshing=False; self.pulling=False; self.pull_cancel=False; self.arithmetic_spec=None; self.tool_plan=[]; self.planning=False; self.buttons={}; self.history=[]
+        self.root=root; self.q=queue.Queue(); self.team='developer'; self.job=None; self.selected=None; self.models=[]; self.files=[]; self.running=False; self.refreshing=False; self.pulling=False; self.pull_cancel=False; self.arithmetic_spec=None; self.tool_plan=[]; self.planning=False; self.backend_config=None; self.mission_thread=None; self.buttons={}; self.history=[]
         root.title('Einward | Local Intelligence'); root.geometry('1180x850'); root.minsize(800,600); root.configure(bg=BG)
         root.option_add('*Font',('Segoe UI',10))
         style=ttk.Style(root); style.theme_use('clam')
@@ -51,6 +52,8 @@ class App:
         self.btn(tools,'Atualizar modelos',self.refresh).pack(side='left')
         self.btn(tools,'Gerenciar modelos',self.manage_models).pack(side='left',padx=5)
         self.btn(tools,'GGUF',self.inspect_model).pack(side='left')
+        self.btn(hw,'Configurar motor GGUF experimental',self.configure_backend).pack(anchor='w',pady=(5,0))
+        self.backend_label=self.label(hw,'Motor: Ollama',MUTED,9,PANEL);self.backend_label.pack(anchor='w')
         flow=self.panel(right,'03  /  Atividade da equipe',expand=True)
         self.roles=self.label(flow,'',MUTED,10,PANEL);self.roles.pack(anchor='w')
         self.progress=ttk.Progressbar(flow,maximum=4,mode='determinate');self.progress.pack(fill='x',pady=9)
@@ -109,6 +112,7 @@ class App:
             except Exception as ex:messagebox.showwarning('Ferramentas',str(ex),parent=win)
         def propose():
             if self.planning or self.running or self.pulling:return
+            if self.backend_config:messagebox.showinfo('Ferramentas','Sugestão automática ainda usa apenas Ollama. Autorize um plano manual para GGUF.');return
             try:
                 name=self.model.get();mode=self.mode.get();goal=self.goal.get('1.0','end').strip();items=core.inputs(list(self.files))
                 if not goal or not items:raise ValueError('Preencha a missão e anexe arquivos.')
@@ -142,13 +146,26 @@ class App:
         if self.running or self.pulling or self.planning:return
         try:
             name=self.model.get();mode=self.mode.get();goal=self.goal.get('1.0','end').strip()
-            core.allowed_model(name,self.models,mode);self.job=core.make_job(self.team,goal,name,mode,list(self.files),[x.strip() for x in self.criteria.get().split(';') if x.strip()],self.arithmetic_spec if self.team=='developer' else None,self.tool_plan)
+            if self.backend_config:name=Path(self.backend_config[1]).name
+            else:core.allowed_model(name,self.models,mode)
+            self.job=core.make_job(self.team,goal,name,mode,list(self.files),[x.strip() for x in self.criteria.get().split(';') if x.strip()],self.arithmetic_spec if self.team=='developer' else None,self.tool_plan)
         except Exception as ex:messagebox.showwarning('Einward',str(ex));return
+        config=self.backend_config;job=self.job;job['backend']='llama.cpp' if config else 'ollama'
+        if job.get('tool_plan'):
+            preview=json.dumps([dict(t,filename=job['inputs'][t['source']]['name']) for t in job['tool_plan']],ensure_ascii=False,indent=2)
+            if not messagebox.askyesno('Autorizar nesta missão','Executar as seguintes operações locais?\n\n'+preview):self.job=None;return
+        job['tool_approval']={'confirmed':bool(job.get('tool_plan')),'timestamp':time.time()}
         self.running=True;self.selected=self.job;self.runbtn.configure(state='disabled');self.cancelbtn.configure(state='normal');self.status.configure(text='Iniciando…')
         def worker():
-            try:core.execute(self.job)
-            except Exception as ex:self.job['status']='failed';self.job['error']=str(ex)
-        threading.Thread(target=worker,daemon=True).start()
+            try:
+                if config:
+                    exe,model,gpu=config
+                    with LocalBackend(exe,model,core.memory,core.MODES[job['mode']][0],gpu,lambda:job.get('cancel',False)) as backend:
+                        core.execute(job,backend.generate)
+                else:core.execute(job)
+            except Exception as ex:
+                job['status']='cancelled' if job.get('cancel') else 'failed';job['error']=str(ex);job['active']=None;job['finished']=time.time();core.save(job)
+        self.mission_thread=threading.Thread(target=worker,daemon=True);self.mission_thread.start()
     def cancel(self):
         if self.running:self.job['cancel']=True;self.cancelbtn.configure(state='disabled')
     def render(self,j):
@@ -187,9 +204,27 @@ class App:
         if self.selected:
             sig=(self.selected.get('status'),self.selected.get('active'),len(self.selected.get('steps',[])))
             if getattr(self,'sig',None)!=sig:self.sig=sig;self.render(self.selected)
-        if self.running and self.job.get('status') in ('completed','failed','cancelled'):self.running=False;self.cancelbtn.configure(state='disabled')
-        self.runbtn.configure(state='normal' if self.models and not self.running and not self.pulling and not self.planning else 'disabled')
+        if self.running and self.job.get('status') in ('completed','failed','cancelled') and (self.mission_thread is None or not self.mission_thread.is_alive()):self.running=False;self.cancelbtn.configure(state='disabled')
+        self.runbtn.configure(state='normal' if (self.models or self.backend_config) and not self.running and not self.pulling and not self.planning else 'disabled')
         self.root.after(350,self.tick)
+    def configure_backend(self):
+        if self.running or self.pulling or self.planning:return
+        if self.backend_config:
+            if messagebox.askyesno('Motor','Voltar para Ollama?'):
+                self.backend_config=None;self.backend_label.configure(text='Motor: Ollama')
+            return
+        if not messagebox.askyesno('Motor experimental','Selecione somente um llama-server.exe de origem confiável. O motor inicia um processo local com seu usuário. Continuar?'):return
+        exe=filedialog.askopenfilename(title='Runtime confiável',filetypes=[('llama-server.exe','llama-server.exe')])
+        if not exe:return
+        model=filedialog.askopenfilename(title='Modelo GGUF local',filetypes=[('GGUF','*.gguf'),('Todos os arquivos','*.*')])
+        if not model:return
+        gpu=99 if messagebox.askyesno('Offload experimental','Solicitar offload GPU? Não garante alocação de camadas.') else 0
+        try:
+            m=core.memory();r=planner.inspect_gguf(model,m['free_gib'],m['total_gib'],core.MODES[self.mode.get()][0])
+            if not r['eligible'] or m['free_gib']<5.5:raise ValueError('Pré-análise conservadora bloqueou o modelo.')
+            LocalBackend(exe,model,core.memory,core.MODES[self.mode.get()][0],gpu)
+            self.backend_config=(exe,model,gpu);self.backend_label.configure(text='Motor: GGUF experimental · '+Path(model).name[:35])
+        except Exception as ex:messagebox.showwarning('GGUF',str(ex))
     def inspect_model(self):
         if self.running or self.pulling or self.planning:return
         f=filedialog.askopenfilename(title='Analisar modelo GGUF (sem carregar)',filetypes=[('GGUF','*.gguf')])

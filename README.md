@@ -1,9 +1,9 @@
-# Einward 0.6.0 beta
+# Einward 0.7.0 beta
 Native Windows local multi-agent application. Seven teams. No browser UI or paid inference API.
 ## Install
-Use EinwardSetup.exe (unsigned, per-user installer), or extract the complete portable ZIP and open Einward.exe. Install/start Ollama separately. Download a local model in the app. Python is bundled; no models are distributed. Packaged versions store data in %LOCALAPPDATA%\Einward\data. Previous portable beta data is not automatically migrated.
+Use EinwardSetup.exe (unsigned, per-user installer), or extract the complete portable ZIP and open Einward.exe. Install/start Ollama separately, or explicitly choose a trusted compatible llama-server.exe and GGUF file using the experimental backend selector. Download a local model in the app. Python is bundled; no models are distributed. Packaged versions store data in %LOCALAPPDATA%\Einward\data. Previous portable beta data is not automatically migrated.
 ## Local tools
-Attach source files, open Ferramentas autorizadas and enter a JSON array of operations or ask the local AI to suggest one. Suggestions are validated and shown for explicit authorization before execution. The source index is zero-based. Only the selected attached files are used; a model cannot authorize or invoke arbitrary system commands.
+Attach source files, open Ferramentas autorizadas and enter a JSON array of operations or ask the local AI to suggest one. Suggestions are validated and shown for explicit authorization before execution. Each mission with a tool plan requires confirmation of the actual attached filenames and operations. The source index is zero-based. Only the selected attached files are used; a model cannot authorize or invoke arbitrary system commands.
 - csv_select: source, columns (array of column names)
 - csv_filter: source, column, comparison (eq/ne/gt/ge/lt/le), value (string)
 - csv_group_sum: source, group, column
@@ -13,7 +13,7 @@ Each object also includes op. Outputs are saved with hashes in mission artifacts
 ## Verification
 Developer supports optional JSON arithmetic test cases for one simple Python function, using a restricted AST interpreter (not exec/eval). Human review remains required; model output may hallucinate. Research numerical checks are heuristic and cannot validate scientific methodology.
 ## Memory
-GGUF header preflight and experimental bounded mmap benchmarks. No 35B runtime validation or custom paging yet. No OS pagefile changes. benchmark_mmap.py requires a separately installed compatible llama.cpp executable and GGUF; it is not an integrated inference backend.
+GGUF header preflight and experimental bounded mmap benchmarks. The native app integrates an opt-in experimental llama.cpp backend with memory-mapped weights, an authenticated ephemeral loopback inference endpoint, cancellation and sampled RAM monitoring. External runtime and model are not bundled. A complete four-stage Qwen 4B mission passed on one PC. No 35B runtime validation, custom expert paging, or OS pagefile changes. The RAM guard is sampled, not a hard allocation limit. Only select a trusted runtime. Automatic tool proposals still require Ollama; manual tool plans work with GGUF.
 ## Development
 Python 3.11 + Tk. Run python -m unittest -v and python desktop.py. Build with build_release.ps1 and pinned build requirements. validate_v06.py runs seven small synthetic missions with the installed Qwen 2B model; results are not a certification of commercial quality.
 ## Limitations
