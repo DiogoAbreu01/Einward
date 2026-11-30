@@ -14,12 +14,13 @@ import gguf_directory as directory
 from team_memory import Memory
 import role_router as router
 import team_workflow as workflows
+import update_check as updates
 
 BG='#0B1020'; PANEL='#141D31'; EDGE='#293956'; TEXT='#F1F5F9'; MUTED='#ACBAD2'; BLUE='#78B7FF'; VIOLET='#B8A6FF'; TEAL='#2DD4BF'
 DESCRIPTIONS={'developer':'Software & code','research':'Science & evidence','business':'Strategy & operations','creator':'Content & marketing','auditor':'Quality & risk','data':'Data & automation','universal':'General missions'}
 class App:
     def __init__(self,root):
-        self.root=root; self.q=queue.Queue(); self.team='developer'; self.job=None; self.selected=None; self.models=[]; self.files=[]; self.running=False; self.refreshing=False; self.pulling=False; self.pull_cancel=False; self.arithmetic_spec=None; self.sandbox_spec=None; self.memory_ids=[]; self.role_models={}; self.tool_plan=[]; self.planning=False; self.backend_config=None; self.mission_thread=None; self.buttons={}; self.history=[]
+        self.root=root; self.q=queue.Queue(); self.team='developer'; self.job=None; self.selected=None; self.models=[]; self.files=[]; self.running=False; self.refreshing=False; self.pulling=False; self.pull_cancel=False; self.arithmetic_spec=None; self.sandbox_spec=None; self.memory_ids=[]; self.role_models={}; self.tool_plan=[]; self.planning=False; self.backend_config=None; self.mission_thread=None; self.buttons={}; self.history=[]; self.update_busy=False; self.onboarding=core.ROOT/'onboarding-v1.json'
         root.title('Einward | Local Intelligence'); root.geometry('1180x850'); root.minsize(800,600); root.configure(bg=BG)
         root.option_add('*Font',('Segoe UI',10))
         style=ttk.Style(root); style.theme_use('clam')
@@ -30,6 +31,8 @@ class App:
         top=tk.Frame(root,bg=BG,padx=26,pady=17);top.pack(fill='x')
         tk.Label(top,text='◈  E I N W A R D',fg=TEXT,bg=BG,font=('Segoe UI Semibold',21)).pack(side='left')
         self.health=tk.Label(top,text='Connecting…',fg=TEAL,bg=BG);self.health.pack(side='right')
+        self.btn(top,'Ajuda / início',self.welcome).pack(side='right',padx=7)
+        self.btn(top,'Versão '+core.VERSION,self.check_update).pack(side='right')
         tk.Frame(root,bg=EDGE,height=1).pack(fill='x')
         area=tk.Frame(root,bg=BG,padx=24,pady=20);area.pack(fill='both',expand=True);area.columnconfigure(0,weight=5);area.columnconfigure(1,weight=4);area.rowconfigure(0,weight=1)
         left=tk.Frame(area,bg=BG);left.grid(row=0,column=0,sticky='nsew',padx=(0,12));right=tk.Frame(area,bg=BG);right.grid(row=0,column=1,sticky='nsew')
@@ -74,6 +77,35 @@ class App:
         actions=tk.Frame(flow,bg=PANEL);actions.pack(fill='x',pady=(6,0))
         self.btn(actions,'Histórico',self.open_history).pack(side='left');self.btn(actions,'Entregas',self.open_deliveries).pack(side='left',padx=5);self.cancelbtn=self.btn(actions,'Cancelar',self.cancel);self.cancelbtn.pack(side='right');self.cancelbtn.configure(state='disabled')
         self.choose('developer');self.refresh();root.after(250,self.tick);root.protocol('WM_DELETE_WINDOW',self.close)
+        if not self.onboarding.exists():root.after(900,self.welcome)
+    def welcome(self):
+        if self.running or self.planning or self.pulling:return
+        if getattr(self,'welcome_window',None) and self.welcome_window.winfo_exists():self.welcome_window.lift();return
+        win=tk.Toplevel(self.root);self.welcome_window=win;win.title('Bem-vindo ao Einward');win.geometry('680x470');win.configure(bg=BG)
+        self.label(win,'Sua equipe. Seu computador.',TEXT,23).pack(anchor='w',padx=20,pady=(18,6))
+        self.label(win,'Comece em três passos · beta local',VIOLET,11).pack(anchor='w',padx=20)
+        m=core.hardware();self.label(win,f"RAM: {m['total_gib']} GiB | Livre: {m['free_gib']} GiB | Perfil: {m['profile']}",TEAL,11).pack(anchor='w',padx=20,pady=12)
+        for line in ['1. Instale e inicie o Ollama oficial.','2. Escolha um modelo local que caiba na memória.','3. Selecione a equipe e descreva a missão.']:
+            self.label(win,line,TEXT,12).pack(anchor='w',padx=20,pady=5)
+        self.label(win,'Inferência local; downloads e consulta de versões usam internet.\nArquivos e memória ficam no PC, sem criptografia.\nResultados da IA exigem revisão humana. O 35B não está validado.',MUTED,10).pack(anchor='w',padx=20,pady=14)
+        bar=tk.Frame(win,bg=BG);bar.pack(fill='x',padx=20,pady=10)
+        def finish(example=False):
+            core.atomic(self.onboarding,{'seen':True,'version':core.VERSION})
+            if example:
+                self.choose('universal');self.goal.delete('1.0','end');self.goal.insert('1.0','Crie uma lista de três passos para organizar uma mesa de estudos.');self.mode.set('eco')
+            win.destroy()
+        self.btn(bar,'Ollama oficial',lambda:__import__('webbrowser').open('https://ollama.com/download/windows')).pack(side='left')
+        self.btn(bar,'Gerenciar modelos',lambda:(finish(),self.manage_models())).pack(side='left',padx=5)
+        self.btn(bar,'Missão de exemplo',lambda:finish(True),BLUE,BG).pack(side='right')
+        self.btn(win,'Já conheço o Einward',finish).pack(anchor='e',padx=20)
+    def check_update(self):
+        if self.update_busy:return
+        if not messagebox.askyesno('Atualizações','Consultar a página pública de versões no GitHub? Nenhuma missão ou arquivo será enviado. Nenhum instalador será executado automaticamente.'):return
+        self.update_busy=True
+        def worker():
+            try:self.q.put(('update_result',(updates.check(core.VERSION),None)))
+            except Exception as ex:self.q.put(('update_result',(None,type(ex).__name__)))
+        threading.Thread(target=worker,daemon=True).start()
     def label(self,parent,text,color,size,bg=BG):
         return tk.Label(parent,text=text,fg=color,bg=bg,font=('Segoe UI',size),justify='left',anchor='w')
     def panel(self,parent,title,expand=False):
@@ -313,6 +345,14 @@ class App:
     def tick(self):
         while not self.q.empty():
             kind,payload=self.q.get_nowait()
+            if kind=='update_result':
+                self.update_busy=False
+                info,err=payload
+                if err:messagebox.showwarning('Atualizações','Não foi possível consultar GitHub: '+err)
+                elif not info:messagebox.showinfo('Atualizações','Nenhuma versão mais recente encontrada no canal atual.')
+                elif messagebox.askyesno('Atualizações','Nova versão: '+info['tag']+'\nSHA-256 informado pelo GitHub: '+str(info['digest'] or 'indisponível')+'\nAbrir página oficial? O instalador não é assinado nesta beta.'):
+                    __import__('webbrowser').open(info['url'])
+                continue
             if kind=='workflow_proposal':
                 self.planning=False
                 win,box,proposal_btn,approve_btn,plan,err=payload
@@ -379,6 +419,7 @@ class App:
         sel=ttk.Combobox(win,state='readonly',values=list(manager.CATALOG));sel.set('qwen3:1.7b');sel.pack(fill='x',padx=16,pady=10)
         self.pull_status=self.label(win,'Selecione um modelo.',TEAL,10);self.pull_status.pack(anchor='w',padx=16)
         def begin():
+            if self.running or self.pulling or self.planning:return
             name=sel.get(); size,ram,tier=manager.CATALOG[name]
             if core.memory()['total_gib']+0.5<ram:
                 messagebox.showwarning('Einward','Hardware abaixo do perfil recomendado.');return

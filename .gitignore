@@ -22,3 +22,5 @@ deliveries/
 /benchmarks/
 
 /team-memory.sqlite3*
+
+/onboarding-v1.json

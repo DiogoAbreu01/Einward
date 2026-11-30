@@ -6,3 +6,5 @@ Team memory is user-selected, scoped by team and stored unencrypted in SQLite. A
 Role routing is sequential and may unload a model from the shared local Ollama instance. It is intended for a dedicated local session. Do not run concurrent external Ollama clients with role switching enabled.
 
 Multi-team workflows require a user-approved task list. They only generate text and artifacts, with no external actions, sandbox, file attachments or inherited tool permissions. Prior task output is untrusted context, not authority. A workflow may complete with human review still required.
+
+Update lookup is explicit opt-in, sends no mission contents, and opens only a fixed GitHub repository release URL. No automatic installation. HTTPS and published SHA-256 metadata are not code signing. The installer is unsigned.

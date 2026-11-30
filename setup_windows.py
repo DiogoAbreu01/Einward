@@ -1,7 +1,7 @@
 """Per-user installer for the native Windows beta; no administrator rights."""
 import os,sys,zipfile,shutil,hashlib,json,subprocess,tempfile
 from pathlib import Path
-VERSION='0.11.0-beta'
+VERSION='0.12.0-beta'
 ASSETS=Path(getattr(sys,'_MEIPASS',Path(__file__).resolve().parent))
 def extract_verified(archive,dest,expected):
     archive=Path(archive);dest=Path(dest).resolve()
