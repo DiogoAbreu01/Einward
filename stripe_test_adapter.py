@@ -1,7 +1,7 @@
 """Stripe TEST MODE adapter for a future private service.
 No HTTP endpoint, live keys, production prices or production issuer.
 Never expose this module as a public service without independent review."""
-import json,sqlite3,uuid,re
+import json,sqlite3,uuid,re,secrets,hashlib,hmac
 from contextlib import contextmanager
 from urllib.parse import urlsplit
 import stripe
@@ -32,6 +32,8 @@ class Checkout:
         self.issuer_key=issuer_key;self.password=password;self.public=issuer_public
         with self.connect() as c:
             c.execute('CREATE TABLE IF NOT EXISTS stripe_test_orders(id TEXT PRIMARY KEY, sku TEXT NOT NULL, price TEXT NOT NULL, amount INTEGER NOT NULL, currency TEXT NOT NULL, session TEXT UNIQUE, license TEXT)')
+            columns={r[1] for r in c.execute('PRAGMA table_info(stripe_test_orders)')}
+            if 'claim_hash' not in columns:c.execute('ALTER TABLE stripe_test_orders ADD COLUMN claim_hash TEXT')
     @contextmanager
     def connect(self):
         c=sqlite3.connect(self.db,timeout=10)
@@ -41,8 +43,24 @@ class Checkout:
     def new_order(self,sku):
         if sku not in SKU:raise ValueError('Unknown SKU')
         p=self.catalog[sku];ident=uuid.uuid4().hex
-        with self.connect() as c:c.execute('INSERT INTO stripe_test_orders VALUES(?,?,?,?,?,NULL,NULL)',(ident,sku,p['price_id'],p['amount'],p['currency']))
+        with self.connect() as c:c.execute('INSERT INTO stripe_test_orders(id,sku,price,amount,currency,session,license) VALUES(?,?,?,?,?,NULL,NULL)',(ident,sku,p['price_id'],p['amount'],p['currency']))
         return ident
+    def new_claim_order(self,sku):
+        if not isinstance(sku,str) or sku not in SKU:raise ValueError('Unknown SKU')
+        p=self.catalog[sku];ident=uuid.uuid4().hex;token=secrets.token_urlsafe(32)
+        digest=hashlib.sha256(token.encode('ascii')).hexdigest()
+        with self.connect() as c:
+            c.execute('INSERT INTO stripe_test_orders(id,sku,price,amount,currency,claim_hash) VALUES(?,?,?,?,?,?)',(ident,sku,p['price_id'],p['amount'],p['currency'],digest))
+        return ident,token
+    def claim(self,ident,token):
+        if not isinstance(ident,str) or not re.fullmatch(r'[a-f0-9]{32}',ident) or not isinstance(token,str) or not re.fullmatch(r'[A-Za-z0-9_-]{43}',token):raise PermissionError('Claim denied')
+        digest=hashlib.sha256(token.encode('ascii')).hexdigest()
+        with self.connect() as c:
+            row=c.execute('SELECT claim_hash,license FROM stripe_test_orders WHERE id=?',(ident,)).fetchone()
+        if not row or not row[0] or not hmac.compare_digest(row[0],digest):raise PermissionError('Claim denied')
+        if not row[1]:return None
+        lic.verify(row[1],self.public)
+        return row[1]
     def create_session(self,ident):
         with self.connect() as c:row=c.execute('SELECT sku,price,amount,currency,session FROM stripe_test_orders WHERE id=?',(ident,)).fetchone()
         if row is None or row[4]:raise ValueError('Unknown order or session already assigned')
@@ -79,5 +97,5 @@ class Checkout:
             doc=admin.issue(self.issuer_key,self.password,SKU[sku])
             lic.verify(doc,self.public)
             c.execute('UPDATE stripe_test_orders SET license=? WHERE id=?',(doc,ident))
-        # No license material in webhook response; authenticated delivery not implemented.
+        # No license material in webhook response; separate authenticated claim.
         return 'fulfilled'

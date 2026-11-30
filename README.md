@@ -36,3 +36,5 @@ The Products / licenses window displays individual team entitlements and runs an
 
 ## Public beta showcase
 [Português](https://diogoabreu01.github.io/Einward/) · [English](https://diogoabreu01.github.io/Einward/en.html). Static demos and beta download. For optional commerce adapter tests install commerce-requirements.txt in an isolated environment; no real payment provider credentials required by the tests. See COMMERCIAL-LAUNCH.md.
+
+External beta feedback: [BETA-TESTING.md](BETA-TESTING.md). The private local checkout integration tests validate signed license retrieval and activation with temporary keys, not actual payments.
