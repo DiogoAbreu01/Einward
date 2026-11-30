@@ -1,0 +1,13 @@
+'use strict';
+const assert=require('node:assert/strict');
+const {calculate,selected,PRODUCTS}=require('./app.js');
+assert.equal(PRODUCTS.length,7);
+assert.equal(new Set(PRODUCTS.map(p=>p.id)).size,7);
+assert.deepEqual(calculate('40','100','5'),{revenue:500,cost:200,profit:300,margin:60});
+assert.equal(calculate('125','100','2').margin,-25);
+assert.equal(calculate('0.10','0.30','3').revenue,.9);
+for(const bad of [['-1','2','1'],['1','0','1'],['1','2','1.5'],['NaN','2','1'],['1','2','1000001'],['1','2.123','1']])assert.throws(()=>calculate(...bad));
+assert.deepEqual(selected(['data','data','unknown']),['data']);
+assert.equal(selected(['all','developer']).length,7);
+assert.deepEqual(selected([]),[]);
+console.log('SITE LOGIC PASS: catalog, decimal inputs, margin and product selection');
