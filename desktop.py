@@ -12,12 +12,13 @@ from llama_backend import LocalBackend
 import docker_verifier as sandbox
 import gguf_directory as directory
 from team_memory import Memory
+import role_router as router
 
 BG='#0B1020'; PANEL='#141D31'; EDGE='#293956'; TEXT='#F1F5F9'; MUTED='#ACBAD2'; BLUE='#78B7FF'; VIOLET='#B8A6FF'; TEAL='#2DD4BF'
 DESCRIPTIONS={'developer':'Software & code','research':'Science & evidence','business':'Strategy & operations','creator':'Content & marketing','auditor':'Quality & risk','data':'Data & automation','universal':'General missions'}
 class App:
     def __init__(self,root):
-        self.root=root; self.q=queue.Queue(); self.team='developer'; self.job=None; self.selected=None; self.models=[]; self.files=[]; self.running=False; self.refreshing=False; self.pulling=False; self.pull_cancel=False; self.arithmetic_spec=None; self.sandbox_spec=None; self.memory_ids=[]; self.tool_plan=[]; self.planning=False; self.backend_config=None; self.mission_thread=None; self.buttons={}; self.history=[]
+        self.root=root; self.q=queue.Queue(); self.team='developer'; self.job=None; self.selected=None; self.models=[]; self.files=[]; self.running=False; self.refreshing=False; self.pulling=False; self.pull_cancel=False; self.arithmetic_spec=None; self.sandbox_spec=None; self.memory_ids=[]; self.role_models={}; self.tool_plan=[]; self.planning=False; self.backend_config=None; self.mission_thread=None; self.buttons={}; self.history=[]
         root.title('Einward | Local Intelligence'); root.geometry('1180x850'); root.minsize(800,600); root.configure(bg=BG)
         root.option_add('*Font',('Segoe UI',10))
         style=ttk.Style(root); style.theme_use('clam')
@@ -50,6 +51,7 @@ class App:
         self.btn(toolrow,'Ferramentas autorizadas',self.set_tools).pack(side='left')
         self.btn(toolrow,'Sandbox Python',self.set_sandbox).pack(side='left',padx=5)
         self.btn(toolrow,'Memória',self.manage_memory).pack(side='left',padx=5)
+        self.btn(toolrow,'Modelos por agente',self.set_role_models).pack(side='left',padx=5)
         self.filelabel=self.label(task,'Nenhum arquivo selecionado',MUTED,9,PANEL);self.filelabel.pack(anchor='w',pady=(5,0))
         self.runbtn=self.btn(task,'INICIAR MISSÃO  →',self.start,BLUE,'#101728');self.runbtn.pack(fill='x',pady=(10,0));self.runbtn.configure(state='disabled')
         hw=self.panel(right,'Motor local')
@@ -78,7 +80,7 @@ class App:
         return tk.Button(p,text=text,command=action,bg=bg,fg=fg,activebackground=VIOLET,activeforeground=BG,disabledforeground=MUTED,relief='flat',padx=10,pady=7,cursor='hand2')
     def choose(self,key):
         if self.running:return
-        if self.team!=key:self.memory_ids=[]
+        if self.team!=key:self.memory_ids=[];self.role_models={}
         self.team=key
         for k,b in self.buttons.items():b.configure(bg='#20365A' if k==key else BG,highlightbackground=BLUE if k==key else EDGE)
         self.roles.configure(text='  →  '.join(core.TEAMS[key][2:])+'\n→  Delivery editor',wraplength=400)
@@ -134,6 +136,23 @@ class App:
         propose_btn=self.btn(win,'Sugerir com IA',propose);propose_btn.pack(side='left',padx=10,pady=10)
         self.btn(win,'Autorizar plano',save_tools,BLUE,BG).pack(side='left',padx=14,pady=10)
         self.btn(win,'Remover plano',lambda:(setattr(self,'tool_plan',[]),win.destroy())).pack(side='left',pady=10)
+    def set_role_models(self):
+        if self.running or self.planning or self.pulling:return
+        if self.backend_config:messagebox.showinfo('Einward','Modelos por agente disponíveis somente com Ollama nesta versão.');return
+        win=tk.Toplevel(self.root);win.title('Modelos por agente');win.geometry('650x370');win.configure(bg=BG)
+        self.label(win,'Modelos por agente',TEXT,16).pack(anchor='w',padx=14,pady=10)
+        self.label(win,'Carregamento sequencial; modelo anterior liberado antes de uma troca.',MUTED,10).pack(anchor='w',padx=14)
+        boxes={};names=['Padrão']+[x['name'] for x in self.models]
+        for key,label in zip(router.ROLES,list(core.TEAMS[self.team][2:])+['Delivery editor']):
+            row=tk.Frame(win,bg=BG);row.pack(fill='x',padx=14,pady=5)
+            self.label(row,label,TEXT,10).pack(side='left')
+            box=ttk.Combobox(row,state='readonly',values=names,width=30);box.set(self.role_models.get(key,'Padrão'));box.pack(side='right');boxes[key]=box
+        team=self.team
+        def save():
+            if self.running or self.team!=team:return
+            try:self.role_models=router.validate({k:b.get() for k,b in boxes.items() if b.get()!='Padrão'},self.models);win.destroy()
+            except Exception as ex:messagebox.showwarning('Einward',str(ex),parent=win)
+        self.btn(win,'Salvar configuração',save,BLUE,BG).pack(anchor='e',padx=14,pady=12)
     def manage_memory(self):
         if self.running or self.planning:return
         team=self.team;store=Memory(core.ROOT/'team-memory.sqlite3')
@@ -202,10 +221,14 @@ class App:
         try:
             name=self.model.get();mode=self.mode.get();goal=self.goal.get('1.0','end').strip()
             if self.backend_config:name=Path(self.backend_config[1]).name
-            else:core.allowed_model(name,self.models,mode)
-            self.job=core.make_job(self.team,goal,name,mode,list(self.files),[x.strip() for x in self.criteria.get().split(';') if x.strip()],self.arithmetic_spec if self.team=='developer' else None,self.tool_plan,self.sandbox_spec if self.team=='developer' else None,list(self.memory_ids))
+            else:
+                core.allowed_model(name,self.models,mode)
+                router.validate(self.role_models,self.models)
+            self.job=core.make_job(self.team,goal,name,mode,list(self.files),[x.strip() for x in self.criteria.get().split(';') if x.strip()],self.arithmetic_spec if self.team=='developer' else None,self.tool_plan,self.sandbox_spec if self.team=='developer' else None,list(self.memory_ids),self.role_models if not self.backend_config else {})
         except Exception as ex:messagebox.showwarning('Einward',str(ex));return
         config=self.backend_config;job=self.job;job['backend']='llama.cpp' if config else 'ollama'
+        if job.get('role_models') and not config:
+            if not messagebox.askyesno('Alternância de modelos','Esta missão poderá descarregar modelos usados por ela no Ollama. Não use outros clientes Ollama simultaneamente. Continuar?'):return
         if job.get('tool_plan'):
             preview=json.dumps([dict(t,filename=job['inputs'][t['source']]['name']) for t in job['tool_plan']],ensure_ascii=False,indent=2)
             if not messagebox.askyesno('Autorizar nesta missão','Executar as seguintes operações locais?\n\n'+preview):self.job=None;return
@@ -222,6 +245,9 @@ class App:
                     exe,model,gpu=config
                     with LocalBackend(exe,model,core.memory,core.MODES[job['mode']][0],gpu,lambda:job.get('cancel',False)) as backend:
                         core.execute(job,backend.generate)
+                elif job.get('role_models'):
+                    seq=router.Sequential(core.ollama,core.allowed_model,core.models,core.generate,lambda:job.get('cancel',False))
+                    core.execute(job,seq)
                 else:core.execute(job)
             except Exception as ex:
                 job['status']='cancelled' if job.get('cancel') else 'failed';job['error']=str(ex);job['active']=None;job['finished']=time.time();core.save(job)
@@ -232,7 +258,7 @@ class App:
         steps=list(j.get('steps',[]));self.progress['maximum']=max(4,len(steps));self.progress['value']=len(steps);self.status.configure(text=j['status']+'  ·  '+str(j.get('active') or ''),fg=TEAL if j['status']!='failed' else '#FBBF84')
         parts=[]
         for t in j.get('tool_results',[]):parts.append('FERRAMENTA / '+t['op']+'\n'+json.dumps(t['summary'],ensure_ascii=False)+'\nArquivo: '+t['name'])
-        for s in steps:parts.append(s['role'].upper()+'  /  '+str(s['seconds'])+' s\n'+s['text'])
+        for s in steps:parts.append(s['role'].upper()+'  /  '+s.get('model','')+'  /  '+str(s['seconds'])+' s\n'+s['text'])
         if j.get('error'):parts.append('ERROR: '+j['error'])
         if j.get('verification'):
             parts.append('AUDITORIA  /  '+j['verification']['quality']+'\n'+'\n'.join(('PASS' if c['passed'] else 'FAIL')+' · '+c['check']+' · '+c['scope'] for c in j['verification']['checks']))

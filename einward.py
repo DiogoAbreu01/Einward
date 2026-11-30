@@ -6,10 +6,11 @@ import arithmetic_verifier as arithmetic
 import bounded_tools as tools
 import docker_verifier as sandbox
 from team_memory import Memory
+import role_router as router
 ROOT=(Path(os.environ.get('LOCALAPPDATA',str(Path.home())))/'Einward'/'data') if getattr(sys,'frozen',False) else Path(__file__).resolve().parent
 ROOT.mkdir(parents=True,exist_ok=True)
 ASSETS=Path(getattr(sys,'_MEIPASS',ROOT))
-VERSION='0.9.0-beta'
+VERSION='0.10.0-beta'
 ART=ROOT/'deliveries'; ART.mkdir(exist_ok=True)
 DATA=ROOT/'missions'; DATA.mkdir(exist_ok=True)
 WORK=ROOT/'workspace'; WORK.mkdir(exist_ok=True)
@@ -92,16 +93,18 @@ def execute(job,gen=generate):
             if job.get('cancel'): job['status']='cancelled'; break
             job['active']=role; save(job)
             budget={'eco':4300,'balanced':9500,'deep':18000}[job['mode']]; context=quality.context_for(job,i,budget)
-            result=gen(job['model'],role,instruction,context,job['mode']); job['steps'].append(dict(result,role=role)); save(job)
+            model=job.get('role_models',{}).get(router.ROLES[i],job['model'])
+            result=gen(model,role,instruction,context,job['mode']); job['steps'].append(dict(result,role=role,model=model)); save(job)
         else:
             # One bounded corrective attempt, only for explicit output criteria.
             failed=[c['check'] for c in quality.checks(job) if not c['passed']]
             if failed and not job.get('cancel'):
                 job['active']='Acceptance repair';save(job)
                 correction=quality.context_for(job,4,budget)
-                result=gen(job['model'],'Acceptance repair','Return only the corrected deliverable. Remove unsupported measurements, preserve any user-supplied numbers, and satisfy these failed checks: '+ '; '.join(failed),correction,job['mode'])
+                model=job.get('role_models',{}).get('editor',job['model'])
+                result=gen(model,'Acceptance repair','Return only the corrected deliverable. Remove unsupported measurements, preserve any user-supplied numbers, and satisfy these failed checks: '+ '; '.join(failed),correction,job['mode'])
                 original=job['steps'][-1]
-                job['steps'].append(dict(result,role='Acceptance repair'))
+                job['steps'].append(dict(result,role='Acceptance repair',model=model))
                 if sum(not c['passed'] for c in quality.checks(job))>=len(failed):
                     job['steps'].pop();job['repair_attempt']={'accepted':False,'result':result}
                 else:job['repair_attempt']={'accepted':True,'original_sha256':original['sha256']}
@@ -133,7 +136,7 @@ def execute(job,gen=generate):
     finally:
         job['active']=None; job['finished']=time.time(); save(job)
         if job['status']=='completed': (DATA/(job['id']+'.md')).write_text(job['steps'][-1]['text'],encoding='utf-8')
-def make_job(team,goal,model,mode,files=None,criteria=None,arithmetic_spec=None,tool_plan=None,sandbox_spec=None,memory_ids=None):
+def make_job(team,goal,model,mode,files=None,criteria=None,arithmetic_spec=None,tool_plan=None,sandbox_spec=None,memory_ids=None,role_models=None):
     if team not in TEAMS or mode not in MODES or not isinstance(goal,str) or not 1<=len(goal.strip())<=8000: raise ValueError('Invalid mission.')
     criteria=criteria or []
     if not isinstance(criteria,list) or len(criteria)>12 or any(not isinstance(c,str) or not 1<=len(c)<=120 for c in criteria):raise ValueError('Invalid acceptance criteria.')
@@ -146,7 +149,7 @@ def make_job(team,goal,model,mode,files=None,criteria=None,arithmetic_spec=None,
     notes=Memory(ROOT/'team-memory.sqlite3').selected(team,memory_ids) if memory_ids else []
     attached=inputs(files or [])
     tool_plan=tools.validate_sources(tools.parse_plan(json.dumps(tool_plan or [])),attached)
-    job=dict(memory_notes=notes,sandbox_spec=sandbox_spec,tool_plan=tool_plan,arithmetic_spec=arithmetic_spec,id=uuid.uuid4().hex,team=team,goal=goal.strip(),model=model,mode=mode,inputs=attached,criteria=criteria,steps=[],status='queued',active=None,created=time.time())
+    job=dict(role_models=router.validate(role_models),memory_notes=notes,sandbox_spec=sandbox_spec,tool_plan=tool_plan,arithmetic_spec=arithmetic_spec,id=uuid.uuid4().hex,team=team,goal=goal.strip(),model=model,mode=mode,inputs=attached,criteria=criteria,steps=[],status='queued',active=None,created=time.time())
     quality.context_for(job,0,{'eco':4300,'balanced':9500,'deep':18000}[mode])
     return job
 def recover_interrupted():
