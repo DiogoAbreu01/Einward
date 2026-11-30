@@ -13,3 +13,8 @@ Before paid release:
 - Measure product quality using unseen tasks across the seven teams; no claim of universal correctness or 35B support.
 
 Do not deploy the sandbox harness as a public service.
+
+## Stripe test-only adapter
+stripe_test_adapter.py uses the Stripe Python SDK (commerce-requirements.txt). Only test keys and test sessions are accepted. The adapter creates a checkout session using an operator-configured eight-SKU price catalog, verifies raw-body webhook signatures using the official SDK, retrieves the session independently, verifies paid state, exact reference/amount/currency and the line item, then stores a signed test entitlement atomically. Repeated fulfillment is idempotent by session/order. No public HTTP endpoint, authenticated license retrieval, real account or provider test transaction has been configured. Tests mock network calls but use real SDK signature verification and real temporary signing keys. Never deploy this test adapter directly as a production service. For live integration review https://docs.stripe.com/checkout/fulfillment and https://docs.stripe.com/webhooks/signature. No production secret in the repo.
+## Organic discovery
+Public Portuguese and English pages, canonical and alternate language links, Open Graph metadata and project-path sitemap. GitHub Pages serves static pages only. Submit the sitemap through a verified search-console property if the owner chooses; do not claim indexing. Start with useful, honest demos and beta feedback in communities that allow self-promotion. No tracking pixels, paid ad spend or automated posting.

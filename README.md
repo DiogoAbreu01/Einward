@@ -33,3 +33,6 @@ Beta only. No unrestricted host code execution, code signing, payments, SLA or t
 
 ## Licensing experiment
 The Products / licenses window displays individual team entitlements and runs an ephemeral offline signature self-test. Mission and multi-team workflow entry points check permissions through activation.py. A reviewed commercial build must configure a trusted issuer public key in code; the public beta has no issuer and remains unlocked. Import/remove controls are disabled in the beta. The separate source-only license_admin.py tool can generate an encrypted Ed25519 private key and issue signed JSON licenses on explicit operator request; it never ships in the client. See PRODUCTS.md for the product catalog. Run the test suite in the build environment with pinned build-requirements.txt installed. No production keys are distributed or created.
+
+## Public beta showcase
+[Português](https://diogoabreu01.github.io/Einward/) · [English](https://diogoabreu01.github.io/Einward/en.html). Static demos and beta download. For optional commerce adapter tests install commerce-requirements.txt in an isolated environment; no real payment provider credentials required by the tests. See COMMERCIAL-LAUNCH.md.

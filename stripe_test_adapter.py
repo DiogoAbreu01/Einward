@@ -1,0 +1,83 @@
+"""Stripe TEST MODE adapter for a future private service.
+No HTTP endpoint, live keys, production prices or production issuer.
+Never expose this module as a public service without independent review."""
+import json,sqlite3,uuid,re
+from contextlib import contextmanager
+from urllib.parse import urlsplit
+import stripe
+import offline_license as lic
+import license_admin as admin
+SITE='https://diogoabreu01.github.io/Einward/'
+SKU={t:[t] for t in sorted(lic.TEAMS)}
+SKU['all']=sorted(lic.TEAMS)
+def mapping(obj):
+    return obj if isinstance(obj,dict) else obj.to_dict()
+def test_client(key):
+    if not isinstance(key,str) or not key.startswith('sk_test_'):raise ValueError('Stripe test secret key required')
+    return stripe.StripeClient(key)
+def validate_catalog(catalog):
+    if not isinstance(catalog,dict) or set(catalog)!=set(SKU):raise ValueError('Eight test price mappings required')
+    seen=set()
+    for p in catalog.values():
+        if not isinstance(p,dict) or set(p)!={'price_id','amount','currency'}:raise ValueError('Invalid test price mapping')
+        if not isinstance(p['price_id'],str) or not re.fullmatch(r'price_[A-Za-z0-9]+',p['price_id']) or p['price_id'] in seen:raise ValueError('Invalid or duplicate price ID')
+        if type(p['amount']) is not int or not 1<=p['amount']<=100000000 or p['currency'] not in ('brl','usd','eur'):raise ValueError('Invalid test price')
+        seen.add(p['price_id'])
+    return json.loads(json.dumps(catalog))
+class Checkout:
+    def __init__(self,db,key,webhook_secret,catalog,issuer_key,password,issuer_public):
+        self.client=test_client(key)
+        if not isinstance(webhook_secret,str) or not webhook_secret.startswith('whsec_'):raise ValueError('Test webhook secret required')
+        self.secret=webhook_secret;self.catalog=validate_catalog(catalog);self.db=db
+        self.issuer_key=issuer_key;self.password=password;self.public=issuer_public
+        with self.connect() as c:
+            c.execute('CREATE TABLE IF NOT EXISTS stripe_test_orders(id TEXT PRIMARY KEY, sku TEXT NOT NULL, price TEXT NOT NULL, amount INTEGER NOT NULL, currency TEXT NOT NULL, session TEXT UNIQUE, license TEXT)')
+    @contextmanager
+    def connect(self):
+        c=sqlite3.connect(self.db,timeout=10)
+        try:
+            with c:yield c
+        finally:c.close()
+    def new_order(self,sku):
+        if sku not in SKU:raise ValueError('Unknown SKU')
+        p=self.catalog[sku];ident=uuid.uuid4().hex
+        with self.connect() as c:c.execute('INSERT INTO stripe_test_orders VALUES(?,?,?,?,?,NULL,NULL)',(ident,sku,p['price_id'],p['amount'],p['currency']))
+        return ident
+    def create_session(self,ident):
+        with self.connect() as c:row=c.execute('SELECT sku,price,amount,currency,session FROM stripe_test_orders WHERE id=?',(ident,)).fetchone()
+        if row is None or row[4]:raise ValueError('Unknown order or session already assigned')
+        s=self.client.v1.checkout.sessions.create({'mode':'payment','payment_method_types':['card'],'line_items':[{'price':row[1],'quantity':1}],'client_reference_id':ident,'success_url':SITE+'?checkout=test-complete','cancel_url':SITE+'?checkout=test-cancelled'},options={'idempotency_key':'einward-test-'+ident})
+        s=mapping(s);sid=s.get('id','');url=s.get('url','')
+        if s.get('livemode') is not False or not re.fullmatch(r'cs_test_[A-Za-z0-9]+',sid):raise ValueError('Not a test session')
+        u=urlsplit(url)
+        if u.scheme!='https' or u.netloc!='checkout.stripe.com':raise ValueError('Unexpected checkout URL')
+        with self.connect() as c:
+            if c.execute('UPDATE stripe_test_orders SET session=? WHERE id=? AND session IS NULL',(sid,ident)).rowcount!=1:raise ValueError('Session already assigned')
+        return url
+    def handle(self,raw,signature):
+        if not isinstance(raw,bytes) or len(raw)>262144:raise ValueError('Invalid event body')
+        event=mapping(stripe.Webhook.construct_event(raw,signature,self.secret,tolerance=300))
+        if event.get('livemode') is not False:raise ValueError('Live events forbidden')
+        if event.get('type') not in ('checkout.session.completed','checkout.session.async_payment_succeeded'):return 'ignored'
+        sid=event['data']['object']['id']
+        if not isinstance(sid,str) or not re.fullmatch(r'cs_test_[A-Za-z0-9]+',sid):raise ValueError('Not a test session')
+        with self.connect() as c:row=c.execute('SELECT id,sku,price,amount,currency FROM stripe_test_orders WHERE session=?',(sid,)).fetchone()
+        if row is None:raise ValueError('Unknown session')
+        ident,sku,price,amount,currency=row
+        # Independently retrieve state from Stripe, not browser or event-supplied payment fields.
+        s=mapping(self.client.v1.checkout.sessions.retrieve(sid))
+        if s.get('livemode') is not False or s.get('id')!=sid or s.get('mode')!='payment' or s.get('client_reference_id')!=ident:raise ValueError('Session mismatch')
+        if s.get('payment_status')!='paid' or s.get('status')!='complete':return 'pending'
+        if s.get('amount_total')!=amount or s.get('currency')!=currency:raise ValueError('Payment amount/currency mismatch')
+        items=mapping(self.client.v1.checkout.sessions.line_items.list(sid,{'limit':2}))
+        data=items.get('data',[])
+        if items.get('has_more') is not False or len(data)!=1 or data[0].get('quantity')!=1 or (data[0].get('price') or {}).get('id')!=price or data[0].get('amount_total')!=amount:raise ValueError('Line item mismatch')
+        with self.connect() as c:
+            c.execute('BEGIN IMMEDIATE')
+            previous=c.execute('SELECT license FROM stripe_test_orders WHERE id=?',(ident,)).fetchone()[0]
+            if previous:return 'already_fulfilled'
+            doc=admin.issue(self.issuer_key,self.password,SKU[sku])
+            lic.verify(doc,self.public)
+            c.execute('UPDATE stripe_test_orders SET license=? WHERE id=?',(doc,ident))
+        # No license material in webhook response; authenticated delivery not implemented.
+        return 'fulfilled'
