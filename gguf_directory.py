@@ -35,7 +35,7 @@ class Reader:
             else:raise ValueError('Unsupported GGUF array type')
             return None
         raise ValueError('Unsupported GGUF metadata type')
-def inspect(path):
+def inspect(path,include_spans=False):
     p=Path(path);size=p.stat().st_size
     with p.open('rb') as f:
         r=Reader(f,size)
@@ -61,13 +61,16 @@ def inspect(path):
     tensors.sort();payload=size-start
     if payload<0 or any(x[0]>=payload for x in tensors):raise ValueError('Invalid tensor offset')
     arch=meta.get('general.architecture','unknown');count=meta.get(arch+'.expert_count',0);active=meta.get(arch+'.expert_used_count',0)
-    expert_bytes=0;expert_tensors=0;by_layer={}
+    expert_bytes=0;expert_tensors=0;by_layer={};spans=[]
     for i,(off,name,dims,typ) in enumerate(tensors):
         span=(tensors[i+1][0] if i+1<len(tensors) else payload)-off
         if span<=0:raise ValueError('Invalid overlapping directory offsets')
         # llama.cpp packed routed experts use *_exps tensors with expert count as an axis.
         if '_exps.' in name and count and dims[-1]==count:
             expert_bytes+=span;expert_tensors+=1
+            if include_spans:spans.append((start+off,span))
             layer=name.split('.')[1] if name.startswith('blk.') else 'other'
             by_layer[layer]=by_layer.get(layer,0)+span
-    return {'architecture':arch,'weights_file_gib':round(size/2**30,3),'tensor_count':nt,'routed_expert_count':count,'active_experts':active,'expert_tensor_count':expert_tensors,'expert_tensor_span_gib':round(expert_bytes/2**30,3),'other_span_gib':round((payload-expert_bytes)/2**30,3),'estimated_one_expert_all_layers_mib':round(expert_bytes/count/2**20,2) if count else None,'max_one_expert_layer_mib':round(max(by_layer.values(),default=0)/count/2**20,2) if count else None,'layers_with_experts':len(by_layer),'note':'Directory offset spans include alignment; estimates only. Not measured resident memory or runtime cache hit rate.'}
+    result={'architecture':arch,'weights_file_gib':round(size/2**30,3),'tensor_count':nt,'routed_expert_count':count,'active_experts':active,'expert_tensor_count':expert_tensors,'expert_tensor_span_gib':round(expert_bytes/2**30,3),'other_span_gib':round((payload-expert_bytes)/2**30,3),'estimated_one_expert_all_layers_mib':round(expert_bytes/count/2**20,2) if count else None,'max_one_expert_layer_mib':round(max(by_layer.values(),default=0)/count/2**20,2) if count else None,'layers_with_experts':len(by_layer),'note':'Directory offset spans include alignment; estimates only. Not measured resident memory or runtime cache hit rate.'}
+    if include_spans:result['expert_spans']=spans
+    return result

@@ -5,10 +5,11 @@ import workflow_quality as quality
 import arithmetic_verifier as arithmetic
 import bounded_tools as tools
 import docker_verifier as sandbox
+from team_memory import Memory
 ROOT=(Path(os.environ.get('LOCALAPPDATA',str(Path.home())))/'Einward'/'data') if getattr(sys,'frozen',False) else Path(__file__).resolve().parent
 ROOT.mkdir(parents=True,exist_ok=True)
 ASSETS=Path(getattr(sys,'_MEIPASS',ROOT))
-VERSION='0.8.0-beta'
+VERSION='0.9.0-beta'
 ART=ROOT/'deliveries'; ART.mkdir(exist_ok=True)
 DATA=ROOT/'missions'; DATA.mkdir(exist_ok=True)
 WORK=ROOT/'workspace'; WORK.mkdir(exist_ok=True)
@@ -132,7 +133,7 @@ def execute(job,gen=generate):
     finally:
         job['active']=None; job['finished']=time.time(); save(job)
         if job['status']=='completed': (DATA/(job['id']+'.md')).write_text(job['steps'][-1]['text'],encoding='utf-8')
-def make_job(team,goal,model,mode,files=None,criteria=None,arithmetic_spec=None,tool_plan=None,sandbox_spec=None):
+def make_job(team,goal,model,mode,files=None,criteria=None,arithmetic_spec=None,tool_plan=None,sandbox_spec=None,memory_ids=None):
     if team not in TEAMS or mode not in MODES or not isinstance(goal,str) or not 1<=len(goal.strip())<=8000: raise ValueError('Invalid mission.')
     criteria=criteria or []
     if not isinstance(criteria,list) or len(criteria)>12 or any(not isinstance(c,str) or not 1<=len(c)<=120 for c in criteria):raise ValueError('Invalid acceptance criteria.')
@@ -142,9 +143,10 @@ def make_job(team,goal,model,mode,files=None,criteria=None,arithmetic_spec=None,
     if sandbox_spec is not None:
         if team!='developer':raise ValueError('Sandbox tests require Developer.')
         sandbox_spec=sandbox.parse_spec(json.dumps(sandbox_spec))
+    notes=Memory(ROOT/'team-memory.sqlite3').selected(team,memory_ids) if memory_ids else []
     attached=inputs(files or [])
     tool_plan=tools.validate_sources(tools.parse_plan(json.dumps(tool_plan or [])),attached)
-    job=dict(sandbox_spec=sandbox_spec,tool_plan=tool_plan,arithmetic_spec=arithmetic_spec,id=uuid.uuid4().hex,team=team,goal=goal.strip(),model=model,mode=mode,inputs=attached,criteria=criteria,steps=[],status='queued',active=None,created=time.time())
+    job=dict(memory_notes=notes,sandbox_spec=sandbox_spec,tool_plan=tool_plan,arithmetic_spec=arithmetic_spec,id=uuid.uuid4().hex,team=team,goal=goal.strip(),model=model,mode=mode,inputs=attached,criteria=criteria,steps=[],status='queued',active=None,created=time.time())
     quality.context_for(job,0,{'eco':4300,'balanced':9500,'deep':18000}[mode])
     return job
 def recover_interrupted():

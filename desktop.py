@@ -11,12 +11,13 @@ import bounded_tools as tools
 from llama_backend import LocalBackend
 import docker_verifier as sandbox
 import gguf_directory as directory
+from team_memory import Memory
 
 BG='#0B1020'; PANEL='#141D31'; EDGE='#293956'; TEXT='#F1F5F9'; MUTED='#ACBAD2'; BLUE='#78B7FF'; VIOLET='#B8A6FF'; TEAL='#2DD4BF'
 DESCRIPTIONS={'developer':'Software & code','research':'Science & evidence','business':'Strategy & operations','creator':'Content & marketing','auditor':'Quality & risk','data':'Data & automation','universal':'General missions'}
 class App:
     def __init__(self,root):
-        self.root=root; self.q=queue.Queue(); self.team='developer'; self.job=None; self.selected=None; self.models=[]; self.files=[]; self.running=False; self.refreshing=False; self.pulling=False; self.pull_cancel=False; self.arithmetic_spec=None; self.sandbox_spec=None; self.tool_plan=[]; self.planning=False; self.backend_config=None; self.mission_thread=None; self.buttons={}; self.history=[]
+        self.root=root; self.q=queue.Queue(); self.team='developer'; self.job=None; self.selected=None; self.models=[]; self.files=[]; self.running=False; self.refreshing=False; self.pulling=False; self.pull_cancel=False; self.arithmetic_spec=None; self.sandbox_spec=None; self.memory_ids=[]; self.tool_plan=[]; self.planning=False; self.backend_config=None; self.mission_thread=None; self.buttons={}; self.history=[]
         root.title('Einward | Local Intelligence'); root.geometry('1180x850'); root.minsize(800,600); root.configure(bg=BG)
         root.option_add('*Font',('Segoe UI',10))
         style=ttk.Style(root); style.theme_use('clam')
@@ -48,6 +49,7 @@ class App:
         toolrow=tk.Frame(task,bg=PANEL);toolrow.pack(fill='x',pady=(4,0))
         self.btn(toolrow,'Ferramentas autorizadas',self.set_tools).pack(side='left')
         self.btn(toolrow,'Sandbox Python',self.set_sandbox).pack(side='left',padx=5)
+        self.btn(toolrow,'Memória',self.manage_memory).pack(side='left',padx=5)
         self.filelabel=self.label(task,'Nenhum arquivo selecionado',MUTED,9,PANEL);self.filelabel.pack(anchor='w',pady=(5,0))
         self.runbtn=self.btn(task,'INICIAR MISSÃO  →',self.start,BLUE,'#101728');self.runbtn.pack(fill='x',pady=(10,0));self.runbtn.configure(state='disabled')
         hw=self.panel(right,'Motor local')
@@ -76,6 +78,7 @@ class App:
         return tk.Button(p,text=text,command=action,bg=bg,fg=fg,activebackground=VIOLET,activeforeground=BG,disabledforeground=MUTED,relief='flat',padx=10,pady=7,cursor='hand2')
     def choose(self,key):
         if self.running:return
+        if self.team!=key:self.memory_ids=[]
         self.team=key
         for k,b in self.buttons.items():b.configure(bg='#20365A' if k==key else BG,highlightbackground=BLUE if k==key else EDGE)
         self.roles.configure(text='  →  '.join(core.TEAMS[key][2:])+'\n→  Delivery editor',wraplength=400)
@@ -131,6 +134,42 @@ class App:
         propose_btn=self.btn(win,'Sugerir com IA',propose);propose_btn.pack(side='left',padx=10,pady=10)
         self.btn(win,'Autorizar plano',save_tools,BLUE,BG).pack(side='left',padx=14,pady=10)
         self.btn(win,'Remover plano',lambda:(setattr(self,'tool_plan',[]),win.destroy())).pack(side='left',pady=10)
+    def manage_memory(self):
+        if self.running or self.planning:return
+        team=self.team;store=Memory(core.ROOT/'team-memory.sqlite3')
+        win=tk.Toplevel(self.root);win.title('Memória da equipe');win.geometry('690x530');win.configure(bg=BG)
+        self.label(win,'Memória local · '+team,TEXT,16).pack(anchor='w',padx=14,pady=10)
+        self.label(win,'Selecione até 3 notas para a próxima missão. Não há inclusão automática.',MUTED,10).pack(anchor='w',padx=14)
+        lb=tk.Listbox(win,selectmode='extended',exportselection=False,bg=PANEL,fg=TEXT,selectbackground='#334F78',height=7);lb.pack(fill='x',padx=14,pady=7)
+        title=tk.Entry(win,bg=PANEL,fg=TEXT,insertbackground=TEXT);title.pack(fill='x',padx=14,pady=3)
+        body=tk.Text(win,height=7,bg=PANEL,fg=TEXT,insertbackground=TEXT,wrap='word');body.pack(fill='both',expand=True,padx=14,pady=5)
+        rows=[]
+        def reload():
+            rows[:]=store.list(team);lb.delete(0,'end')
+            for i,n in enumerate(rows):
+                lb.insert('end',n['title'])
+                if n['id'] in self.memory_ids:lb.selection_set(i)
+        def preview(event=None):
+            sel=lb.curselection()
+            if len(sel)==1:
+                n=rows[sel[0]];title.delete(0,'end');title.insert(0,n['title']);body.delete('1.0','end');body.insert('1.0',n['body'])
+        def add():
+            try:store.add(team,title.get(),body.get('1.0','end'));reload()
+            except Exception as ex:messagebox.showwarning('Memória',str(ex),parent=win)
+        def remove():
+            if not messagebox.askyesno('Memória','Excluir notas selecionadas? Cópias em missões anteriores permanecem.',parent=win):return
+            for i in lb.curselection():
+                ident=rows[i]['id'];store.delete(team,ident)
+                if ident in self.memory_ids:self.memory_ids.remove(ident)
+            reload()
+        def use():
+            if team!=self.team or self.running:messagebox.showwarning('Memória','Equipe alterada ou missão em andamento.',parent=win);return
+            ids=[rows[i]['id'] for i in lb.curselection()]
+            if len(ids)>3:messagebox.showwarning('Memória','Selecione no máximo 3 notas.',parent=win);return
+            self.memory_ids=ids;win.destroy()
+        bar=tk.Frame(win,bg=BG);bar.pack(fill='x',padx=14,pady=10)
+        self.btn(bar,'Salvar nova nota',add).pack(side='left');self.btn(bar,'Excluir',remove).pack(side='left',padx=5);self.btn(bar,'Usar seleção',use,BLUE,BG).pack(side='right')
+        lb.bind('<<ListboxSelect>>',preview);reload()
     def set_sandbox(self):
         if self.running or self.team!='developer':messagebox.showinfo('Einward','Selecione Developer.');return
         win=tk.Toplevel(self.root);win.title('Sandbox Python');win.geometry('660x420');win.configure(bg=BG)
@@ -164,7 +203,7 @@ class App:
             name=self.model.get();mode=self.mode.get();goal=self.goal.get('1.0','end').strip()
             if self.backend_config:name=Path(self.backend_config[1]).name
             else:core.allowed_model(name,self.models,mode)
-            self.job=core.make_job(self.team,goal,name,mode,list(self.files),[x.strip() for x in self.criteria.get().split(';') if x.strip()],self.arithmetic_spec if self.team=='developer' else None,self.tool_plan,self.sandbox_spec if self.team=='developer' else None)
+            self.job=core.make_job(self.team,goal,name,mode,list(self.files),[x.strip() for x in self.criteria.get().split(';') if x.strip()],self.arithmetic_spec if self.team=='developer' else None,self.tool_plan,self.sandbox_spec if self.team=='developer' else None,list(self.memory_ids))
         except Exception as ex:messagebox.showwarning('Einward',str(ex));return
         config=self.backend_config;job=self.job;job['backend']='llama.cpp' if config else 'ollama'
         if job.get('tool_plan'):
@@ -175,6 +214,7 @@ class App:
             if config:messagebox.showwarning('Sandbox','Nesta beta use Ollama para testes Docker; evite concorrência de memória com GGUF.');return
             if not messagebox.askyesno('Execução isolada','Autorizar execução do Python gerado em um contêiner local sem rede e sem volumes? O isolamento não é garantia absoluta.'):return
             job['sandbox_approved']=True
+        self.memory_ids=[]
         self.running=True;self.selected=self.job;self.runbtn.configure(state='disabled');self.cancelbtn.configure(state='normal');self.status.configure(text='Iniciando…')
         def worker():
             try:

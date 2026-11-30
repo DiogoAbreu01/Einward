@@ -20,3 +20,5 @@ deliveries/
 /payload.zip
 /payload.json
 /benchmarks/
+
+/team-memory.sqlite3*
