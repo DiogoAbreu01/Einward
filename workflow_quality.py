@@ -5,7 +5,7 @@ from pathlib import Path
 def context_for(job,stage,budget):
     # Always retain the mission and recent draft; do not silently truncate the goal.
     mission=job['goal']
-    evidence=json.dumps(job.get('evidence',[]),ensure_ascii=False)
+    evidence=json.dumps({'authorized_tool_results':[{'operation':t['op'],'artifact':t['name'],'summary':t['summary']} for t in job.get('tool_results',[])],'facts':job.get('evidence',[])},ensure_ascii=False)
     excerpts=json.dumps([{'name':x['name'],'excerpt':x['text'][:700]} for x in job['inputs']],ensure_ascii=False)
     out='MISSION (user request):\n'+mission+'\n'
     if job.get('arithmetic_spec'):out+='ARITHMETIC TEST SPEC (user supplied):\n'+json.dumps(job['arithmetic_spec'],ensure_ascii=False)+'\n'

@@ -3,10 +3,11 @@ from pathlib import Path
 import evidence_tools as ev
 import workflow_quality as quality
 import arithmetic_verifier as arithmetic
+import bounded_tools as tools
 ROOT=(Path(os.environ.get('LOCALAPPDATA',str(Path.home())))/'Einward'/'data') if getattr(sys,'frozen',False) else Path(__file__).resolve().parent
 ROOT.mkdir(parents=True,exist_ok=True)
 ASSETS=Path(getattr(sys,'_MEIPASS',ROOT))
-VERSION='0.5.0-beta'
+VERSION='0.6.0-beta'
 ART=ROOT/'deliveries'; ART.mkdir(exist_ok=True)
 DATA=ROOT/'missions'; DATA.mkdir(exist_ok=True)
 WORK=ROOT/'workspace'; WORK.mkdir(exist_ok=True)
@@ -79,10 +80,12 @@ def verify_delivery(job):
     return {'checks':checks,'quality':'requires_human_review','note':'Agent review is not independent proof. No generated code was executed; no external evidence was verified.'}
 def save(job): atomic(DATA/(job['id']+'.json'),job)
 def execute(job,gen=generate):
-    team=TEAMS[job['team']]; job['evidence']=ev.evidence(job['inputs'])
+    team=TEAMS[job['team']]
     stages=[(team[2],'Write a short plan only. Respect user criteria. Maximum 80 words.'),(team[3],'Produce the actual requested artifact now. Do not repeat the plan. Use the computed facts verbatim. If asked for code, provide fenced code.'),(team[4],'Review only the draft. Give concise specific fixes, or say no changes needed. Computed facts are authoritative. Do not invent requirements.'),('Delivery editor','Output ONLY the final requested artifact, no plan or audit transcript. Follow required format and literal criteria. Computed facts are authoritative; if no measurements are supplied do not invent any numerical results or label invented values as computed. Never claim tests were run.')]
     try:
         job['status']='running'; save(job)
+        job['evidence']=ev.evidence(job['inputs'])
+        job['tool_results']=tools.execute(job.get('tool_plan',[]),job['inputs']);save(job)
         for i,(role,instruction) in enumerate(stages):
             if job.get('cancel'): job['status']='cancelled'; break
             job['active']=role; save(job)
@@ -104,6 +107,9 @@ def execute(job,gen=generate):
             job['verification']['checks']+=quality.checks(job)
             job['verification']['quality']='needs_revision' if any(not c['passed'] and c.get('category')!='input_finding' for c in job['verification']['checks']) else 'requires_human_review'
             job['artifacts']=ev.deliver(ART,job)
+            for tool in job['tool_results']:
+                artifact=ART/job['id']/tool['name'];artifact.write_text(tool['content'],encoding='utf-8')
+                job['artifacts'].append({'name':artifact.name,'bytes':artifact.stat().st_size,'sha256':hashlib.sha256(artifact.read_bytes()).hexdigest()})
             if job['evidence']:
                 report=ART/job['id']/'computed-evidence.md'; report.write_text(quality.evidence_report(job['evidence']),encoding='utf-8')
                 job['artifacts'].append({'name':report.name,'bytes':report.stat().st_size,'sha256':hashlib.sha256(report.read_bytes()).hexdigest()})
@@ -112,14 +118,16 @@ def execute(job,gen=generate):
     finally:
         job['active']=None; job['finished']=time.time(); save(job)
         if job['status']=='completed': (DATA/(job['id']+'.md')).write_text(job['steps'][-1]['text'],encoding='utf-8')
-def make_job(team,goal,model,mode,files=None,criteria=None,arithmetic_spec=None):
+def make_job(team,goal,model,mode,files=None,criteria=None,arithmetic_spec=None,tool_plan=None):
     if team not in TEAMS or mode not in MODES or not isinstance(goal,str) or not 1<=len(goal.strip())<=8000: raise ValueError('Invalid mission.')
     criteria=criteria or []
     if not isinstance(criteria,list) or len(criteria)>12 or any(not isinstance(c,str) or not 1<=len(c)<=120 for c in criteria):raise ValueError('Invalid acceptance criteria.')
     if arithmetic_spec is not None:
         if team!='developer':raise ValueError('Arithmetic tests require Developer.')
         arithmetic_spec=arithmetic.parse_spec(json.dumps(arithmetic_spec))
-    job=dict(arithmetic_spec=arithmetic_spec,id=uuid.uuid4().hex,team=team,goal=goal.strip(),model=model,mode=mode,inputs=inputs(files or []),criteria=criteria,steps=[],status='queued',active=None,created=time.time())
+    attached=inputs(files or [])
+    tool_plan=tools.validate_sources(tools.parse_plan(json.dumps(tool_plan or [])),attached)
+    job=dict(tool_plan=tool_plan,arithmetic_spec=arithmetic_spec,id=uuid.uuid4().hex,team=team,goal=goal.strip(),model=model,mode=mode,inputs=attached,criteria=criteria,steps=[],status='queued',active=None,created=time.time())
     quality.context_for(job,0,{'eco':4300,'balanced':9500,'deep':18000}[mode])
     return job
 def recover_interrupted():

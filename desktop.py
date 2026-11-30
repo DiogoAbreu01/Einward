@@ -7,12 +7,13 @@ import einward as core
 import model_manager as manager
 import memory_planner as planner
 import arithmetic_verifier as arithmetic
+import bounded_tools as tools
 
 BG='#0B1020'; PANEL='#141D31'; EDGE='#293956'; TEXT='#F1F5F9'; MUTED='#ACBAD2'; BLUE='#78B7FF'; VIOLET='#B8A6FF'; TEAL='#2DD4BF'
 DESCRIPTIONS={'developer':'Software & code','research':'Science & evidence','business':'Strategy & operations','creator':'Content & marketing','auditor':'Quality & risk','data':'Data & automation','universal':'General missions'}
 class App:
     def __init__(self,root):
-        self.root=root; self.q=queue.Queue(); self.team='developer'; self.job=None; self.selected=None; self.models=[]; self.files=[]; self.running=False; self.refreshing=False; self.pulling=False; self.pull_cancel=False; self.arithmetic_spec=None; self.buttons={}; self.history=[]
+        self.root=root; self.q=queue.Queue(); self.team='developer'; self.job=None; self.selected=None; self.models=[]; self.files=[]; self.running=False; self.refreshing=False; self.pulling=False; self.pull_cancel=False; self.arithmetic_spec=None; self.tool_plan=[]; self.planning=False; self.buttons={}; self.history=[]
         root.title('Einward | Local Intelligence'); root.geometry('1180x850'); root.minsize(800,600); root.configure(bg=BG)
         root.option_add('*Font',('Segoe UI',10))
         style=ttk.Style(root); style.theme_use('clam')
@@ -41,6 +42,7 @@ class App:
         self.model=ttk.Combobox(fields,state='readonly');self.model.grid(row=1,column=0,sticky='ew')
         self.mode=ttk.Combobox(fields,state='readonly',values=['eco','balanced','deep']);self.mode.set('eco');self.mode.grid(row=1,column=1,sticky='ew',padx=(8,0))
         frow=tk.Frame(task,bg=PANEL);frow.pack(fill='x',pady=(8,0));self.btn(frow,'+ Arquivos de contexto',self.add_files).pack(side='left');self.btn(frow,'Limpar',self.clear_files).pack(side='left',padx=5);self.btn(frow,'Testes de código',self.set_tests).pack(side='left',padx=5)
+        self.btn(task,'Ferramentas autorizadas',self.set_tools).pack(anchor='w',pady=(4,0))
         self.filelabel=self.label(task,'Nenhum arquivo selecionado',MUTED,9,PANEL);self.filelabel.pack(anchor='w',pady=(5,0))
         self.runbtn=self.btn(task,'INICIAR MISSÃO  →',self.start,BLUE,'#101728');self.runbtn.pack(fill='x',pady=(10,0));self.runbtn.configure(state='disabled')
         hw=self.panel(right,'Motor local')
@@ -78,7 +80,7 @@ class App:
             except Exception as ex:self.q.put(('models',([],str(ex))))
         threading.Thread(target=worker,daemon=True).start()
     def add_files(self):
-        if self.running:return
+        if self.running or self.planning:return
         paths=filedialog.askopenfilenames(title='Arquivos de contexto',filetypes=[('Supported files','*.txt *.md *.csv *.json *.py *.js *.html')])
         for raw in paths:
             try:
@@ -89,6 +91,38 @@ class App:
                 shutil.copyfile(p,dest);self.files.append(dest.name)
             except Exception as ex:messagebox.showwarning('Arquivo',str(ex))
         self.filelabel.configure(text=' • '.join(self.files)[:120] or 'Nenhum arquivo selecionado')
+    def set_tools(self):
+        if self.running or self.pulling or self.planning:return
+        win=tk.Toplevel(self.root);win.title('Ferramentas locais autorizadas');win.geometry('690x480');win.configure(bg=BG)
+        self.label(win,'Plano de operações explícito',TEXT,16).pack(anchor='w',padx=14,pady=10)
+        self.label(win,'Somente arquivos anexados. source=0 é o primeiro arquivo. Sem comandos de sistema.',MUTED,10).pack(anchor='w',padx=14)
+        self.label(win,'csv_select, csv_filter, csv_group_sum, json_keys, text_lines',MUTED,10).pack(anchor='w',padx=14,pady=4)
+        self.label(win,'Arquivos: '+', '.join(f'{i}: {n}' for i,n in enumerate(self.files)),MUTED,9).pack(anchor='w',padx=14)
+        box=tk.Text(win,bg=PANEL,fg=TEXT,insertbackground=TEXT,wrap='word');box.pack(fill='both',expand=True,padx=14,pady=10)
+        box.insert('1.0',json.dumps(self.tool_plan or [{'op':'csv_group_sum','source':0,'group':'category','column':'value'}],indent=2))
+        def save_tools():
+            if self.planning or self.running:return
+            try:
+                plan=tools.validate_sources(tools.parse_plan(box.get('1.0','end')),core.inputs(list(self.files)))
+                if any(x['source']>=len(self.files) for x in plan):raise ValueError('Anexe os arquivos primeiro.')
+                self.tool_plan=plan;win.destroy()
+            except Exception as ex:messagebox.showwarning('Ferramentas',str(ex),parent=win)
+        def propose():
+            if self.planning or self.running or self.pulling:return
+            try:
+                name=self.model.get();mode=self.mode.get();goal=self.goal.get('1.0','end').strip();items=core.inputs(list(self.files))
+                if not goal or not items:raise ValueError('Preencha a missão e anexe arquivos.')
+                core.allowed_model(name,self.models,mode)
+            except Exception as ex:messagebox.showwarning('Ferramentas',str(ex),parent=win);return
+            self.planning=True;propose_btn.configure(state='disabled')
+            box.delete('1.0','end');box.insert('1.0','Gerando proposta local. Nenhuma operação será executada.')
+            def worker():
+                try:self.q.put(('proposal',(win,box,propose_btn,tools.propose(goal,items,name,mode,core.generate),None)))
+                except Exception as ex:self.q.put(('proposal',(win,box,propose_btn,None,str(ex))))
+            threading.Thread(target=worker,daemon=True).start()
+        propose_btn=self.btn(win,'Sugerir com IA',propose);propose_btn.pack(side='left',padx=10,pady=10)
+        self.btn(win,'Autorizar plano',save_tools,BLUE,BG).pack(side='left',padx=14,pady=10)
+        self.btn(win,'Remover plano',lambda:(setattr(self,'tool_plan',[]),win.destroy())).pack(side='left',pady=10)
     def set_tests(self):
         if self.running or self.team!='developer':
             messagebox.showinfo('Einward','Selecione Developer e aguarde o fim da missão.');return
@@ -103,12 +137,12 @@ class App:
         self.btn(win,'Salvar testes',save_tests,BLUE,BG).pack(side='left',padx=14,pady=10)
         self.btn(win,'Remover testes',lambda:(setattr(self,'arithmetic_spec',None),win.destroy())).pack(side='left',pady=10)
     def clear_files(self):
-        if not self.running:self.files=[];self.filelabel.configure(text='Nenhum arquivo selecionado')
+        if not self.running and not self.planning:self.files=[];self.tool_plan=[];self.filelabel.configure(text='Nenhum arquivo selecionado')
     def start(self):
-        if self.running or self.pulling:return
+        if self.running or self.pulling or self.planning:return
         try:
             name=self.model.get();mode=self.mode.get();goal=self.goal.get('1.0','end').strip()
-            core.allowed_model(name,self.models,mode);self.job=core.make_job(self.team,goal,name,mode,list(self.files),[x.strip() for x in self.criteria.get().split(';') if x.strip()],self.arithmetic_spec if self.team=='developer' else None)
+            core.allowed_model(name,self.models,mode);self.job=core.make_job(self.team,goal,name,mode,list(self.files),[x.strip() for x in self.criteria.get().split(';') if x.strip()],self.arithmetic_spec if self.team=='developer' else None,self.tool_plan)
         except Exception as ex:messagebox.showwarning('Einward',str(ex));return
         self.running=True;self.selected=self.job;self.runbtn.configure(state='disabled');self.cancelbtn.configure(state='normal');self.status.configure(text='Iniciando…')
         def worker():
@@ -120,6 +154,7 @@ class App:
     def render(self,j):
         steps=list(j.get('steps',[]));self.progress['maximum']=max(4,len(steps));self.progress['value']=len(steps);self.status.configure(text=j['status']+'  ·  '+str(j.get('active') or ''),fg=TEAL if j['status']!='failed' else '#FBBF84')
         parts=[]
+        for t in j.get('tool_results',[]):parts.append('FERRAMENTA / '+t['op']+'\n'+json.dumps(t['summary'],ensure_ascii=False)+'\nArquivo: '+t['name'])
         for s in steps:parts.append(s['role'].upper()+'  /  '+str(s['seconds'])+' s\n'+s['text'])
         if j.get('error'):parts.append('ERROR: '+j['error'])
         if j.get('verification'):
@@ -131,6 +166,12 @@ class App:
     def tick(self):
         while not self.q.empty():
             kind,payload=self.q.get_nowait()
+            if kind=='proposal':
+                self.planning=False
+                win,box,btn,plan,err=payload
+                if win.winfo_exists():
+                    btn.configure(state='normal');box.delete('1.0','end');box.insert('1.0',json.dumps(plan,ensure_ascii=False,indent=2) if err is None else 'Proposta recusada: '+err)
+                continue
             if kind=='pull_status':
                 if hasattr(self,'pull_status') and self.pull_status.winfo_exists():self.pull_status.configure(text=payload)
                 continue
@@ -147,10 +188,10 @@ class App:
             sig=(self.selected.get('status'),self.selected.get('active'),len(self.selected.get('steps',[])))
             if getattr(self,'sig',None)!=sig:self.sig=sig;self.render(self.selected)
         if self.running and self.job.get('status') in ('completed','failed','cancelled'):self.running=False;self.cancelbtn.configure(state='disabled')
-        self.runbtn.configure(state='normal' if self.models and not self.running and not self.pulling else 'disabled')
+        self.runbtn.configure(state='normal' if self.models and not self.running and not self.pulling and not self.planning else 'disabled')
         self.root.after(350,self.tick)
     def inspect_model(self):
-        if self.running or self.pulling:return
+        if self.running or self.pulling or self.planning:return
         f=filedialog.askopenfilename(title='Analisar modelo GGUF (sem carregar)',filetypes=[('GGUF','*.gguf')])
         if not f:return
         try:
@@ -158,7 +199,7 @@ class App:
             messagebox.showinfo('Pré-análise GGUF',f"{r['name']}\nPesos: {r['weights_gib']} GiB\nOrçamento conservador: {r['available_gib']} GiB\n"+('Elegível para avaliação controlada.' if r['eligible'] else 'Bloqueado por orçamento de memória.')+'\nNão é uma garantia de inferência.')
         except Exception as ex:messagebox.showwarning('GGUF',str(ex))
     def manage_models(self):
-        if self.running or self.pulling:return
+        if self.running or self.pulling or self.planning:return
         win=tk.Toplevel(self.root);win.title('Einward | Modelos locais');win.geometry('570x330');win.configure(bg=BG)
         self.label(win,'Biblioteca de modelos',TEXT,18).pack(anchor='w',padx=16,pady=12)
         self.label(win,'Download pelo Ollama oficial. Sem API paga. Tamanhos estimados.',MUTED,10).pack(anchor='w',padx=16)
@@ -196,7 +237,7 @@ class App:
         import os
         os.startfile(str(core.ART))
     def close(self):
-        if self.running or self.pulling:
+        if self.running or self.pulling or self.planning:
             messagebox.showinfo('Einward','Cancele a missão e aguarde a etapa atual terminar antes de fechar.');return
         self.root.destroy()
 def main():
