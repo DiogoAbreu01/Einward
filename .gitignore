@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+.venv/
+.build-venv/
+build/
+dist/
+releases/
+missions/
+workspace/
+deliveries/
+*.log
+*.spec
+.env
+.env.*
