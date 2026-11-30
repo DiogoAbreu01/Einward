@@ -21,6 +21,10 @@ class ReleaseTests(unittest.TestCase):
         self.assertFalse(q.checks(j)[0]['passed'])
         j['steps']=[self.result('Training: 80%. Measure accuracy later.')]
         self.assertTrue(q.checks(j)[0]['passed'])
+    def test_latex_percentage(self):
+        import workflow_quality as q
+        j=e.make_job('research','Plan a classifier study','local','eco'); j['steps']=[self.result('Accuracy: $0'+chr(92)+'%$.')]
+        self.assertFalse(q.checks(j)[0]['passed'])
     def test_repair_sees_final(self):
         import workflow_quality as q
         j=e.make_job('creator','tagline','local','eco')

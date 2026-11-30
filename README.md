@@ -1,6 +1,6 @@
 # Einward Desktop
 
-Native Windows application for local multi-agent intelligence. **0.4.0 beta — experimental, not commercial-certified.** Seven teams, four sequential roles and an optional bounded repair. No browser UI, no paid inference API. Local Ollama models; deterministic CSV/JSON/Python evidence, explicit literal acceptance checks, local history, artifact export and interrupted-session recovery.
+Native Windows application for local multi-agent intelligence. **0.4.1 beta — experimental, not commercial-certified.** Seven teams, four sequential roles and an optional bounded repair. No browser UI, no paid inference API. Local Ollama models; deterministic CSV/JSON/Python evidence, explicit literal acceptance checks, local history, artifact export and interrupted-session recovery.
 
 ## Windows quick start
 Download the complete ZIP from Releases, extract into a writable folder, install/start [Ollama](https://ollama.com/download/windows), and double-click `Einward.exe`. Use Gerenciar modelos to download a model from the catalog. Downloads require internet and disk space; inference uses local models. Python is bundled, models are not. The executable is unsigned.

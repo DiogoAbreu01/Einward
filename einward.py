@@ -4,7 +4,7 @@ import evidence_tools as ev
 import workflow_quality as quality
 ROOT=Path(sys.executable).resolve().parent if getattr(sys,'frozen',False) else Path(__file__).resolve().parent
 ASSETS=Path(getattr(sys,'_MEIPASS',ROOT))
-VERSION='0.4.0-beta'
+VERSION='0.4.1-beta'
 ART=ROOT/'deliveries'; ART.mkdir(exist_ok=True)
 DATA=ROOT/'missions'; DATA.mkdir(exist_ok=True)
 WORK=ROOT/'workspace'; WORK.mkdir(exist_ok=True)

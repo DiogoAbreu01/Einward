@@ -34,8 +34,8 @@ def checks(job):
         # Narrow heuristic: unexpected decimals/percentages in a research plan
         # without supplied measurements. Integer list numbers are ignored.
         pattern=r'(?<![\w.])\d+(?:[.,]\d+%?|\s*%)(?!\w)'
-        supplied={x.replace(' ','') for x in re.findall(pattern,job['goal'])}
-        unexpected={x.replace(' ','') for x in re.findall(pattern,out)}-supplied
+        supplied={x.replace(' ','') for x in re.findall(pattern,job['goal'].replace(chr(92)+'%','%'))}
+        unexpected={x.replace(' ','') for x in re.findall(pattern,out.replace(chr(92)+'%','%'))}-supplied
         result.append({'check':'No unsupported numerical measurements','passed':not unexpected,'scope':'Heuristic for decimals/percentages absent from the request and no source files; not a fact checker','unexpected':sorted(unexpected)})
     if job['steps'][-1].get('truncated'):
         result.append({'check':'Complete generation','passed':False,'scope':'Model reached token limit'})
