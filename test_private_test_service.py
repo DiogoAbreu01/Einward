@@ -5,7 +5,7 @@ try:import stripe
 except ImportError:raise unittest.SkipTest("Install commerce-requirements.txt")
 import stripe_test_adapter as a,license_admin as admin
 from activation import Activation
-from private_test_service import LocalServer
+from private_test_service import LocalServer,RateLimit
 class ServiceTests(unittest.TestCase):
     def setUp(self):
         t=tempfile.TemporaryDirectory();self.addCleanup(t.cleanup);self.root=Path(t.name)
@@ -55,6 +55,39 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(activation.status()['mode'],'activated')
         with self.adapter.connect() as c:stored=c.execute('SELECT claim_hash FROM stripe_test_orders').fetchone()[0]
         self.assertEqual(stored,hashlib.sha256(token.encode()).hexdigest());self.assertNotEqual(stored,token)
+    def test_recovery_rotation(self):
+        order=self.order();claim={'order_id':order['order_id']}
+        old=order['claim_token'];backup=order['recovery_token']
+        self.assertEqual(self.post('/test/recover',claim,backup)[0],403)
+        self.event(order)
+        _,before=self.post('/test/claim',claim,old)
+        status,rotated=self.post('/test/recover',claim,backup);self.assertEqual(status,200)
+        self.assertEqual(self.post('/test/claim',claim,old)[0],403)
+        self.assertEqual(self.post('/test/recover',claim,backup)[0],403)
+        self.assertEqual(self.post('/test/claim',claim,rotated['claim_token']),(200,before))
+        self.assertNotEqual(rotated['recovery_token'],backup)
+        with self.adapter.connect() as c:
+            hashes=c.execute('SELECT claim_hash,recovery_hash FROM stripe_test_orders').fetchone()
+        self.assertEqual(hashes,tuple(hashlib.sha256(rotated[k].encode()).hexdigest() for k in ('claim_token','recovery_token')))
+    def test_concurrent_recovery_single_winner(self):
+        from concurrent.futures import ThreadPoolExecutor
+        order=self.order();self.event(order)
+        def attempt():
+            try:return self.adapter.recover(order['order_id'],order['recovery_token'])
+            except PermissionError:return None
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results=list(pool.map(lambda _:attempt(),range(2)))
+        self.assertEqual(sum(x is not None for x in results),1)
+    def test_rate_limit(self):
+        clock=[0.]
+        self.server.limits['/test/claim']=RateLimit(2,60,lambda:clock[0])
+        for _ in range(2):self.assertEqual(self.post('/test/claim',{},self.admin)[0],400)
+        self.assertEqual(self.post('/test/claim',{},self.admin)[0],429)
+        clock[0]=60
+        self.assertEqual(self.post('/test/claim',{},self.admin)[0],400)
+    def test_wrong_recovery(self):
+        order=self.order();self.event(order)
+        self.assertEqual(self.post('/test/recover',{'order_id':order['order_id']},order['claim_token'])[0],403)
     def test_wrong_claim(self):
         order=self.order();self.event(order)
         self.assertEqual(self.post('/test/claim',{'order_id':order['order_id']},secrets.token_urlsafe(32))[0],403)

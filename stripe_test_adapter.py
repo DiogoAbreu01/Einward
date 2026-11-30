@@ -34,6 +34,7 @@ class Checkout:
             c.execute('CREATE TABLE IF NOT EXISTS stripe_test_orders(id TEXT PRIMARY KEY, sku TEXT NOT NULL, price TEXT NOT NULL, amount INTEGER NOT NULL, currency TEXT NOT NULL, session TEXT UNIQUE, license TEXT)')
             columns={r[1] for r in c.execute('PRAGMA table_info(stripe_test_orders)')}
             if 'claim_hash' not in columns:c.execute('ALTER TABLE stripe_test_orders ADD COLUMN claim_hash TEXT')
+            if 'recovery_hash' not in columns:c.execute('ALTER TABLE stripe_test_orders ADD COLUMN recovery_hash TEXT')
     @contextmanager
     def connect(self):
         c=sqlite3.connect(self.db,timeout=10)
@@ -52,6 +53,25 @@ class Checkout:
         with self.connect() as c:
             c.execute('INSERT INTO stripe_test_orders(id,sku,price,amount,currency,claim_hash) VALUES(?,?,?,?,?,?)',(ident,sku,p['price_id'],p['amount'],p['currency'],digest))
         return ident,token
+    def new_recoverable_order(self,sku):
+        if not isinstance(sku,str) or sku not in SKU:raise ValueError('Unknown SKU')
+        p=self.catalog[sku];ident=uuid.uuid4().hex
+        token,recovery=secrets.token_urlsafe(32),secrets.token_urlsafe(32)
+        digest=lambda x:hashlib.sha256(x.encode('ascii')).hexdigest()
+        with self.connect() as c:
+            c.execute('INSERT INTO stripe_test_orders(id,sku,price,amount,currency,claim_hash,recovery_hash) VALUES(?,?,?,?,?,?,?)',(ident,sku,p['price_id'],p['amount'],p['currency'],digest(token),digest(recovery)))
+        return ident,token,recovery
+    def recover(self,ident,recovery):
+        if not isinstance(ident,str) or not re.fullmatch(r'[a-f0-9]{32}',ident) or not isinstance(recovery,str) or not re.fullmatch(r'[A-Za-z0-9_-]{43}',recovery):raise PermissionError('Recovery denied')
+        digest=lambda x:hashlib.sha256(x.encode('ascii')).hexdigest()
+        with self.connect() as c:
+            c.execute('BEGIN IMMEDIATE')
+            row=c.execute('SELECT recovery_hash,license FROM stripe_test_orders WHERE id=?',(ident,)).fetchone()
+            if not row or not row[0] or not hmac.compare_digest(row[0],digest(recovery)) or not row[1]:raise PermissionError('Recovery denied')
+            lic.verify(row[1],self.public)
+            token,new_recovery=secrets.token_urlsafe(32),secrets.token_urlsafe(32)
+            c.execute('UPDATE stripe_test_orders SET claim_hash=?,recovery_hash=? WHERE id=?',(digest(token),digest(new_recovery),ident))
+        return token,new_recovery
     def claim(self,ident,token):
         if not isinstance(ident,str) or not re.fullmatch(r'[a-f0-9]{32}',ident) or not isinstance(token,str) or not re.fullmatch(r'[A-Za-z0-9_-]{43}',token):raise PermissionError('Claim denied')
         digest=hashlib.sha256(token.encode('ascii')).hexdigest()
