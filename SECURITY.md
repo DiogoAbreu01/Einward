@@ -10,3 +10,5 @@ Multi-team workflows require a user-approved task list. They only generate text 
 Update lookup is explicit opt-in, sends no mission contents, and opens only a fixed GitHub repository release URL. No automatic installation. HTTPS and published SHA-256 metadata are not code signing. The installer is unsigned.
 
 Output contracts use bounded JSON parsing, reject duplicate keys and nonfinite numbers, and never execute supplied schema or code. The simple gross-margin calculator uses confirmed numeric inputs; it does not infer arbitrary business facts. A valid output format does not imply semantic correctness.
+
+Activation verifies signed license data against a build-configured trust anchor. Public beta has no anchor and is unlocked. Source-only administrator tool uses encrypted PKCS8 keys, interactive passphrase input and exclusive file creation outside the source tree. No production private key is bundled. Offline activation is not revocable in real time and is not a defense against client modification, file copying or clock rollback.

@@ -33,6 +33,8 @@ def execute(w,core,gen=None):
     try:
         if not w.get('approved'):raise ValueError('Workflow requires explicit approval.')
         plan=parse(json.dumps(w['plan']))
+        from activation import Activation
+        Activation(core.ROOT).require([t['team'] for t in plan])
         w['status']='running';core.save(w)
         for task in plan:
             ident=task['id'];deps=task['depends_on']

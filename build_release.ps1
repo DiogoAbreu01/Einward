@@ -1,19 +1,27 @@
 # Run from source directory with Python 3.11 and pinned build requirements installed.
 $ErrorActionPreference='Stop'
 Set-Location $PSScriptRoot
-$version='0.13.0-beta'
+$version='0.14.0-beta'
 python -m unittest -q
 if($LASTEXITCODE -ne 0){throw 'Tests failed'}
 python -m PyInstaller --noconfirm --onedir --windowed --name Einward desktop.py
 if($LASTEXITCODE -ne 0){throw 'App build failed'}
-Copy-Item README.md,SECURITY.md,COMMERCIAL-READINESS.md,THIRD-PARTY.md dist\Einward
+Copy-Item README.md,SECURITY.md,COMMERCIAL-READINESS.md,THIRD-PARTY.md,PRODUCTS.md dist\Einward
 $pyroot=python -c 'import sys; print(sys.base_prefix)'
 if(Test-Path "$pyroot\LICENSE.txt"){Copy-Item "$pyroot\LICENSE.txt" dist\Einward\PYTHON-LICENSE.txt}
+$site=python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])'
+$notice=Join-Path $PSScriptRoot 'dist\Einward\third-party-notices'
+New-Item -ItemType Directory -Force $notice | Out-Null
+Get-ChildItem $site -Directory -Filter '*.dist-info' | Where-Object {$_.Name -match '^(cryptography|cffi|pycparser)-'} | ForEach-Object {
+    $dest=Join-Path $notice $_.Name
+    New-Item -ItemType Directory -Force $dest | Out-Null
+    Get-ChildItem $_.FullName -Recurse -File | Where-Object {$_.Name -match 'LICENSE|COPYING|NOTICE'} | ForEach-Object {Copy-Item $_.FullName $dest}
+}
 New-Item -ItemType Directory -Force releases | Out-Null
 $zip="releases\Einward-$version-win-x64.zip"
 Compress-Archive -Path dist\Einward -DestinationPath $zip -Force
 Copy-Item $zip payload.zip -Force
-python -c "import hashlib,json,pathlib,zipfile; p=pathlib.Path('payload.zip'); z=zipfile.ZipFile(p); assert z.testzip() is None; assert not any('/missions/' in x or '/workspace/' in x or '/deliveries/' in x or 'team-memory.sqlite3' in x for x in z.namelist()); pathlib.Path('payload.json').write_text(json.dumps({'sha256':hashlib.sha256(p.read_bytes()).hexdigest()}))"
+python -c "import hashlib,json,pathlib,zipfile; p=pathlib.Path('payload.zip'); z=zipfile.ZipFile(p); assert z.testzip() is None; assert not any('/missions/' in x or '/workspace/' in x or '/deliveries/' in x or 'team-memory.sqlite3' in x or '/activation.json' in x or 'license_admin' in x or x.endswith('.pem') or x.endswith('.key') for x in z.namelist()); pathlib.Path('payload.json').write_text(json.dumps({'sha256':hashlib.sha256(p.read_bytes()).hexdigest()}))"
 if($LASTEXITCODE -ne 0){throw 'Package validation failed'}
 python -m PyInstaller --noconfirm --onefile --windowed --name EinwardSetup --add-data 'payload.zip;.' --add-data 'payload.json;.' setup_windows.py
 if($LASTEXITCODE -ne 0){throw 'Setup build failed'}

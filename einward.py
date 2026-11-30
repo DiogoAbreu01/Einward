@@ -8,10 +8,11 @@ import docker_verifier as sandbox
 from team_memory import Memory
 import role_router as router
 import output_contract as contract
+from activation import Activation
 ROOT=(Path(os.environ.get('LOCALAPPDATA',str(Path.home())))/'Einward'/'data') if getattr(sys,'frozen',False) else Path(__file__).resolve().parent
 ROOT.mkdir(parents=True,exist_ok=True)
 ASSETS=Path(getattr(sys,'_MEIPASS',ROOT))
-VERSION='0.13.0-beta'
+VERSION='0.14.0-beta'
 ART=ROOT/'deliveries'; ART.mkdir(exist_ok=True)
 DATA=ROOT/'missions'; DATA.mkdir(exist_ok=True)
 WORK=ROOT/'workspace'; WORK.mkdir(exist_ok=True)
@@ -105,6 +106,7 @@ def execute(job,gen=generate):
     team=TEAMS[job['team']]
     stages=[(team[2],'Write a short plan only. Respect user criteria. Maximum 80 words.'),(team[3],'Produce the actual requested artifact now. Do not repeat the plan. Use the computed facts verbatim. If asked for code, provide fenced code.'),(team[4],'Review only the draft. Give concise specific fixes, or say no changes needed. Computed facts are authoritative. Do not invent requirements.'),('Delivery editor','Output ONLY the final requested artifact, no plan or audit transcript. Follow required format and literal criteria. Computed facts are authoritative; if no measurements are supplied do not invent any numerical results or label invented values as computed. Never claim tests were run.')]
     try:
+        Activation(ROOT).require([job['team']])
         job['status']='running'; save(job)
         job['evidence']=ev.evidence(job['inputs'])
         job['tool_results']=tools.execute(job.get('tool_plan',[]),job['inputs']);save(job)

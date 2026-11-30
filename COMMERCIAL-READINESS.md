@@ -9,3 +9,6 @@ Output contracts, schema-constrained direct Ollama delivery, independent validat
 
 ## Offline entitlement prototype
 Source-only Ed25519 verifier supports individual teams or bundles, optional expiry, and strict signed fields. Tests use ephemeral keys only. No production signing key, trusted issuer integration, activation UI or enforcement in the beta. Local clock rollback, copying of license files, and modification of a public-source client remain possible. Production signing, issuance, recovery, revocation, payment integration and commercial terms require explicit owner decisions.
+
+## 0.14 activation integration
+Activation service, product catalog UI, entry-point permission checks, and encrypted-key administrator CLI are implemented. Tests simulate a trusted issuer in temporary directories. Public beta remains unlocked, with activation import disabled; no production issuer, actual commercial licenses, pricing or payments. Offline licenses can be copied and expiry depends on the local clock. A public-source client can be modified to bypass checks; do not describe offline activation as DRM or tamper-proof. Administrator keys must be generated and backed up by the owner outside the repository. Independent security review and code signing remain gates.

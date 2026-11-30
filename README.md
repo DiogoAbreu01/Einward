@@ -1,4 +1,4 @@
-# Einward 0.13.0 beta
+# Einward 0.14.0 beta
 Native Windows local multi-agent application. Seven teams. No browser UI or paid inference API.
 ## Install
 Use EinwardSetup.exe (unsigned, per-user installer), or extract the complete portable ZIP and open Einward.exe. Install/start Ollama separately, or explicitly choose a trusted compatible llama-server.exe and GGUF file using the experimental backend selector. Download a local model in the app. Python is bundled; no models are distributed. Packaged versions store data in %LOCALAPPDATA%\Einward\data. Previous portable beta data is not automatically migrated.
@@ -32,4 +32,4 @@ Python 3.11 + Tk. Run python -m unittest -v and python desktop.py. Build with bu
 Beta only. No unrestricted host code execution, code signing, payments, SLA or third-party hardware certification. Local files stored without encryption. Source publicly viewable; copyright reserved, no open-source license granted pending owner's decision.
 
 ## Licensing experiment
-The source includes offline_license.py, a prototype Ed25519 entitlement verifier and team permission checker. It is not connected to application access control. The beta is unlocked. Run the test suite in the build environment with pinned build-requirements.txt installed. No production keys are distributed or created.
+The Products / licenses window displays individual team entitlements and runs an ephemeral offline signature self-test. Mission and multi-team workflow entry points check permissions through activation.py. A reviewed commercial build must configure a trusted issuer public key in code; the public beta has no issuer and remains unlocked. Import/remove controls are disabled in the beta. The separate source-only license_admin.py tool can generate an encrypted Ed25519 private key and issue signed JSON licenses on explicit operator request; it never ships in the client. See PRODUCTS.md for the product catalog. Run the test suite in the build environment with pinned build-requirements.txt installed. No production keys are distributed or created.

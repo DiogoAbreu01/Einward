@@ -24,3 +24,9 @@ deliveries/
 /team-memory.sqlite3*
 
 /onboarding-v1.json
+
+/activation.json
+/activation-*.tmp
+*.pem
+*.key
+/licenses/

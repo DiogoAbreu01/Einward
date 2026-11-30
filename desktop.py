@@ -16,12 +16,15 @@ import role_router as router
 import team_workflow as workflows
 import update_check as updates
 import output_contract as contracts
+from activation import Activation
+import offline_license as licenses
 
 BG='#0B1020'; PANEL='#141D31'; EDGE='#293956'; TEXT='#F1F5F9'; MUTED='#ACBAD2'; BLUE='#78B7FF'; VIOLET='#B8A6FF'; TEAL='#2DD4BF'
-DESCRIPTIONS={'developer':'Software & code','research':'Science & evidence','business':'Strategy & operations','creator':'Content & marketing','auditor':'Quality & risk','data':'Data & automation','universal':'General missions'}
+DESCRIPTIONS={'developer':'Código e software','research':'Ciência e evidências','business':'Estratégia e negócios','creator':'Conteúdo e criatividade','auditor':'Qualidade e revisão','data':'Dados e automação','universal':'Missões gerais'}
+TEAM_COLORS={'developer':'#78B7FF','research':'#B8A6FF','business':'#F5C97A','creator':'#F0A6D6','auditor':'#86D7B4','data':'#76DCE9','universal':'#CBD5E1'}
 class App:
     def __init__(self,root):
-        self.root=root; self.q=queue.Queue(); self.team='developer'; self.job=None; self.selected=None; self.models=[]; self.files=[]; self.running=False; self.refreshing=False; self.pulling=False; self.pull_cancel=False; self.arithmetic_spec=None; self.sandbox_spec=None; self.memory_ids=[]; self.role_models={}; self.output_contract=None; self.tool_plan=[]; self.planning=False; self.backend_config=None; self.mission_thread=None; self.buttons={}; self.history=[]; self.update_busy=False; self.onboarding=core.ROOT/'onboarding-v1.json'
+        self.root=root; self.q=queue.Queue(); self.team='developer'; self.job=None; self.selected=None; self.models=[]; self.files=[]; self.running=False; self.refreshing=False; self.pulling=False; self.pull_cancel=False; self.arithmetic_spec=None; self.sandbox_spec=None; self.memory_ids=[]; self.role_models={}; self.output_contract=None; self.tool_plan=[]; self.planning=False; self.backend_config=None; self.mission_thread=None; self.buttons={}; self.history=[]; self.update_busy=False; self.activation=Activation(core.ROOT); self.onboarding=core.ROOT/'onboarding-v1.json'
         root.title('Einward | Local Intelligence'); root.geometry('1180x850'); root.minsize(800,600); root.configure(bg=BG)
         root.option_add('*Font',('Segoe UI',10))
         style=ttk.Style(root); style.theme_use('clam')
@@ -33,6 +36,7 @@ class App:
         tk.Label(top,text='◈  E I N W A R D',fg=TEXT,bg=BG,font=('Segoe UI Semibold',21)).pack(side='left')
         self.health=tk.Label(top,text='Connecting…',fg=TEAL,bg=BG);self.health.pack(side='right')
         self.btn(top,'Ajuda / início',self.welcome).pack(side='right',padx=7)
+        self.btn(top,'Produtos / licenças',self.license_window).pack(side='right',padx=7)
         self.btn(top,'Versão '+core.VERSION,self.check_update).pack(side='right')
         tk.Frame(root,bg=EDGE,height=1).pack(fill='x')
         area=tk.Frame(root,bg=BG,padx=24,pady=20);area.pack(fill='both',expand=True);area.columnconfigure(0,weight=5);area.columnconfigure(1,weight=4);area.rowconfigure(0,weight=1)
@@ -43,7 +47,7 @@ class App:
         grid=tk.Frame(teams,bg=PANEL);grid.pack(fill='x');[grid.columnconfigure(i,weight=1,uniform='team') for i in range(3)]
         for i,(key,t) in enumerate(core.TEAMS.items()):
             b=tk.Button(grid,text=t[0]+'\n'+DESCRIPTIONS[key],command=lambda k=key:self.choose(k),bg=BG,fg=TEXT,activebackground=EDGE,activeforeground=TEXT,relief='flat',justify='left',anchor='w',padx=11,pady=9,wraplength=150,highlightthickness=1,highlightbackground=EDGE)
-            b.grid(row=i//3,column=i%3,sticky='nsew',padx=3,pady=3);self.buttons[key]=b
+            b.configure(fg=TEAM_COLORS[key]);b.grid(row=i//3,column=i%3,sticky='nsew',padx=3,pady=3);self.buttons[key]=b
         task=self.panel(left,'02  /  Defina sua missão',expand=True)
         self.goal=tk.Text(task,height=5,bg=BG,fg=TEXT,insertbackground=TEXT,relief='flat',wrap='word',padx=10,pady=9,highlightthickness=1,highlightbackground=EDGE,undo=True);self.goal.pack(fill='both',expand=True)
         self.label(task,'Critérios literais (separe por ;, opcional)',MUTED,9,PANEL).pack(anchor='w',pady=(5,0));self.criteria=tk.Entry(task,bg=BG,fg=TEXT,insertbackground=TEXT,relief='flat');self.criteria.pack(fill='x',ipady=5)
@@ -81,6 +85,40 @@ class App:
         self.btn(actions,'Histórico',self.open_history).pack(side='left');self.btn(actions,'Entregas',self.open_deliveries).pack(side='left',padx=5);self.cancelbtn=self.btn(actions,'Cancelar',self.cancel);self.cancelbtn.pack(side='right');self.cancelbtn.configure(state='disabled')
         self.choose('developer');self.refresh();root.after(250,self.tick);root.protocol('WM_DELETE_WINDOW',self.close)
         if not self.onboarding.exists():root.after(900,self.welcome)
+    def license_window(self):
+        if self.running or self.planning or self.pulling:return
+        win=tk.Toplevel(self.root);win.title('Einward | Produtos e licenças');win.geometry('700x550');win.configure(bg=BG)
+        self.label(win,'Sua equipe, sua escolha.',TEXT,22).pack(anchor='w',padx=20,pady=(18,5))
+        status=self.label(win,'',TEAL,11);status.pack(anchor='w',padx=20,pady=5)
+        grid=tk.Frame(win,bg=BG);grid.pack(fill='x',padx=16,pady=9)
+        for i in range(2):grid.columnconfigure(i,weight=1)
+        labels={}
+        for i,(key,t) in enumerate(core.TEAMS.items()):
+            tile=tk.Frame(grid,bg=PANEL,highlightbackground=EDGE,highlightthickness=1,padx=12,pady=9);tile.grid(row=i//2,column=i%2,sticky='nsew',padx=4,pady=4)
+            self.label(tile,t[0],TEAM_COLORS[key],13,PANEL).pack(anchor='w')
+            self.label(tile,DESCRIPTIONS[key],MUTED,10,PANEL).pack(anchor='w')
+            labels[key]=self.label(tile,'',TEXT,9,PANEL);labels[key].pack(anchor='w')
+        def refresh():
+            info=self.activation.status();status.configure(text='Canal beta: todas as equipes liberadas' if info['mode']=='beta' else 'Licença: '+info['mode']+' | Validade: '+str(info.get('expires') or 'sem prazo'))
+            for k,l in labels.items():l.configure(text='Disponível' if k in info['teams'] else 'Não ativada')
+        def activate():
+            if self.running:return
+            path=filedialog.askopenfilename(parent=win,title='Selecionar licença',filetypes=[('Licença JSON','*.json'),('Todos','*.*')])
+            if not path:return
+            try:self.activation.activate(path);refresh()
+            except Exception as ex:messagebox.showwarning('Licença',str(ex),parent=win)
+        def deactivate():
+            if not self.running and messagebox.askyesno('Licença','Remover a licença local? Guarde o arquivo original.',parent=win):self.activation.deactivate();refresh()
+        def test():
+            try:info=licenses.self_test();messagebox.showinfo('Teste local','Assinatura válida, alteração rejeitada, equipe não autorizada bloqueada. Chaves de teste descartadas.',parent=win)
+            except Exception as ex:messagebox.showwarning('Teste local',str(ex),parent=win)
+        bar=tk.Frame(win,bg=BG);bar.pack(fill='x',padx=20,pady=9)
+        enabled='disabled' if self.activation.key is None else 'normal'
+        self.btn(bar,'Importar licença',activate,BLUE,BG).pack(side='left')
+        for widget in bar.winfo_children():widget.configure(state=enabled)
+        b=self.btn(bar,'Remover licença',deactivate);b.pack(side='left',padx=5);b.configure(state=enabled)
+        self.btn(bar,'Testar assinatura offline',test).pack(side='right')
+        refresh()
     def welcome(self):
         if self.running or self.planning or self.pulling:return
         if getattr(self,'welcome_window',None) and self.welcome_window.winfo_exists():self.welcome_window.lift();return
@@ -216,7 +254,7 @@ class App:
         def approve():
             if self.planning or self.running or self.pulling:return
             try:
-                plan=workflows.parse(box.get('1.0','end'));w=workflows.make(goal,name,mode,plan)
+                plan=workflows.parse(box.get('1.0','end'));self.activation.require([t['team'] for t in plan]);w=workflows.make(goal,name,mode,plan)
                 core.allowed_model(name,core.models(),mode)
             except Exception as ex:messagebox.showwarning('Workflow',str(ex),parent=win);return
             summary='\n'.join(t['id']+' · '+t['team']+' · '+t['goal'] for t in plan)
@@ -313,6 +351,7 @@ class App:
         if self.running or self.pulling or self.planning:return
         try:
             name=self.model.get();mode=self.mode.get();goal=self.goal.get('1.0','end').strip()
+            self.activation.require([self.team])
             if self.backend_config:name=Path(self.backend_config[1]).name
             else:
                 core.allowed_model(name,self.models,mode)
