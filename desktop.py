@@ -1,0 +1,152 @@
+"""Einward native Windows client. No browser or HTTP UI server."""
+import tkinter as tk
+from tkinter import ttk, filedialog, messagebox
+import threading, queue, json, shutil, time
+from pathlib import Path
+import einward as core
+
+BG='#0B1020'; PANEL='#141D31'; EDGE='#293956'; TEXT='#F1F5F9'; MUTED='#ACBAD2'; BLUE='#78B7FF'; VIOLET='#B8A6FF'; TEAL='#2DD4BF'
+DESCRIPTIONS={'developer':'Software & code','research':'Science & evidence','business':'Strategy & operations','creator':'Content & marketing','auditor':'Quality & risk','data':'Data & automation','universal':'General missions'}
+class App:
+    def __init__(self,root):
+        self.root=root; self.q=queue.Queue(); self.team='developer'; self.job=None; self.selected=None; self.models=[]; self.files=[]; self.running=False; self.refreshing=False; self.buttons={}; self.history=[]
+        root.title('Einward | Local Intelligence'); root.geometry('1180x790'); root.minsize(800,600); root.configure(bg=BG)
+        root.option_add('*Font',('Segoe UI',10))
+        style=ttk.Style(root); style.theme_use('clam')
+        style.configure('TCombobox',fieldbackground=PANEL,background=EDGE,foreground=TEXT,arrowcolor=BLUE,padding=7)
+        style.map('TCombobox',fieldbackground=[('readonly',PANEL)],foreground=[('readonly',TEXT)],selectbackground=[('readonly',PANEL)],selectforeground=[('readonly',TEXT)])
+        style.configure('Horizontal.TProgressbar',background=BLUE,troughcolor=EDGE,bordercolor=EDGE,lightcolor=BLUE,darkcolor=BLUE)
+        root.option_add('*TCombobox*Listbox.background',PANEL);root.option_add('*TCombobox*Listbox.foreground',TEXT)
+        top=tk.Frame(root,bg=BG,padx=26,pady=17);top.pack(fill='x')
+        tk.Label(top,text='◈  E I N W A R D',fg=TEXT,bg=BG,font=('Segoe UI Semibold',21)).pack(side='left')
+        self.health=tk.Label(top,text='Connecting…',fg=TEAL,bg=BG);self.health.pack(side='right')
+        tk.Frame(root,bg=EDGE,height=1).pack(fill='x')
+        area=tk.Frame(root,bg=BG,padx=24,pady=20);area.pack(fill='both',expand=True);area.columnconfigure(0,weight=5);area.columnconfigure(1,weight=4);area.rowconfigure(0,weight=1)
+        left=tk.Frame(area,bg=BG);left.grid(row=0,column=0,sticky='nsew',padx=(0,12));right=tk.Frame(area,bg=BG);right.grid(row=0,column=1,sticky='nsew')
+        self.label(left,'LOCAL INTELLIGENCE  /  NATIVE DESKTOP',VIOLET,10).pack(anchor='w')
+        self.label(left,'Sua equipe.\nSeu computador.',TEXT,28).pack(anchor='w',pady=(3,12))
+        teams=self.panel(left,'01  /  Escolha sua equipe')
+        grid=tk.Frame(teams,bg=PANEL);grid.pack(fill='x');[grid.columnconfigure(i,weight=1,uniform='team') for i in range(3)]
+        for i,(key,t) in enumerate(core.TEAMS.items()):
+            b=tk.Button(grid,text=t[0]+'\n'+DESCRIPTIONS[key],command=lambda k=key:self.choose(k),bg=BG,fg=TEXT,activebackground=EDGE,activeforeground=TEXT,relief='flat',justify='left',anchor='w',padx=11,pady=9,wraplength=150,highlightthickness=1,highlightbackground=EDGE)
+            b.grid(row=i//3,column=i%3,sticky='nsew',padx=3,pady=3);self.buttons[key]=b
+        task=self.panel(left,'02  /  Defina sua missão',expand=True)
+        self.goal=tk.Text(task,height=5,bg=BG,fg=TEXT,insertbackground=TEXT,relief='flat',wrap='word',padx=10,pady=9,highlightthickness=1,highlightbackground=EDGE,undo=True);self.goal.pack(fill='both',expand=True)
+        fields=tk.Frame(task,bg=PANEL);fields.pack(fill='x',pady=(10,0));fields.columnconfigure(0,weight=3);fields.columnconfigure(1,weight=2)
+        self.label(fields,'Modelo local',MUTED,10,PANEL).grid(row=0,column=0,sticky='w');self.label(fields,'Perfil',MUTED,10,PANEL).grid(row=0,column=1,sticky='w',padx=(8,0))
+        self.model=ttk.Combobox(fields,state='readonly');self.model.grid(row=1,column=0,sticky='ew')
+        self.mode=ttk.Combobox(fields,state='readonly',values=['eco','balanced','deep']);self.mode.set('eco');self.mode.grid(row=1,column=1,sticky='ew',padx=(8,0))
+        frow=tk.Frame(task,bg=PANEL);frow.pack(fill='x',pady=(8,0));self.btn(frow,'+ Arquivos de contexto',self.add_files).pack(side='left');self.btn(frow,'Limpar',self.clear_files).pack(side='left',padx=5)
+        self.filelabel=self.label(task,'Nenhum arquivo selecionado',MUTED,9,PANEL);self.filelabel.pack(anchor='w',pady=(5,0))
+        self.runbtn=self.btn(task,'INICIAR MISSÃO  →',self.start,BLUE,'#101728');self.runbtn.pack(fill='x',pady=(10,0));self.runbtn.configure(state='disabled')
+        hw=self.panel(right,'Motor local')
+        self.hw=self.label(hw,'Detectando hardware…',TEXT,12,PANEL);self.hw.pack(anchor='w')
+        self.btn(hw,'Atualizar modelos',self.refresh).pack(anchor='w',pady=(8,0))
+        flow=self.panel(right,'03  /  Atividade da equipe',expand=True)
+        self.roles=self.label(flow,'',MUTED,10,PANEL);self.roles.pack(anchor='w')
+        self.progress=ttk.Progressbar(flow,maximum=4,mode='determinate');self.progress.pack(fill='x',pady=9)
+        self.status=self.label(flow,'Aguardando missão.',TEAL,10,PANEL);self.status.pack(anchor='w')
+        outframe=tk.Frame(flow,bg=PANEL);outframe.pack(fill='both',expand=True,pady=(8,0))
+        self.output=tk.Text(outframe,bg=BG,fg=TEXT,wrap='word',relief='flat',padx=10,pady=10,height=9,state='disabled');self.output.pack(side='left',fill='both',expand=True)
+        scroll=ttk.Scrollbar(outframe,command=self.output.yview);scroll.pack(side='right',fill='y');self.output.configure(yscrollcommand=scroll.set)
+        actions=tk.Frame(flow,bg=PANEL);actions.pack(fill='x',pady=(6,0))
+        self.btn(actions,'Histórico',self.open_history).pack(side='left');self.btn(actions,'Entregas',self.open_deliveries).pack(side='left',padx=5);self.cancelbtn=self.btn(actions,'Cancelar',self.cancel);self.cancelbtn.pack(side='right');self.cancelbtn.configure(state='disabled')
+        self.choose('developer');self.refresh();root.after(250,self.tick);root.protocol('WM_DELETE_WINDOW',self.close)
+    def label(self,parent,text,color,size,bg=BG):
+        return tk.Label(parent,text=text,fg=color,bg=bg,font=('Segoe UI',size),justify='left',anchor='w')
+    def panel(self,parent,title,expand=False):
+        p=tk.Frame(parent,bg=PANEL,padx=13,pady=11,highlightthickness=1,highlightbackground=EDGE);p.pack(fill='both' if expand else 'x',expand=expand,pady=(0,9));self.label(p,title,TEXT,12,PANEL).pack(anchor='w',pady=(0,7));return p
+    def btn(self,p,text,action,bg=EDGE,fg=TEXT):
+        return tk.Button(p,text=text,command=action,bg=bg,fg=fg,activebackground=VIOLET,activeforeground=BG,disabledforeground=MUTED,relief='flat',padx=10,pady=7,cursor='hand2')
+    def choose(self,key):
+        if self.running:return
+        self.team=key
+        for k,b in self.buttons.items():b.configure(bg='#20365A' if k==key else BG,highlightbackground=BLUE if k==key else EDGE)
+        self.roles.configure(text='  →  '.join(core.TEAMS[key][2:])+'\n→  Delivery editor',wraplength=400)
+    def refresh(self):
+        if self.refreshing:return
+        self.refreshing=True
+        def worker():
+            try:self.q.put(('models',(core.models(),None)))
+            except Exception as ex:self.q.put(('models',([],str(ex))))
+        threading.Thread(target=worker,daemon=True).start()
+    def add_files(self):
+        if self.running:return
+        paths=filedialog.askopenfilenames(title='Arquivos de contexto',filetypes=[('Supported files','*.txt *.md *.csv *.json *.py *.js *.html')])
+        for raw in paths:
+            try:
+                p=Path(raw)
+                if len(self.files)>=5:break
+                if p.suffix.lower() not in ('.txt','.md','.csv','.json','.py','.js','.html') or p.stat().st_size>65536:raise ValueError('Arquivo incompatível ou acima de 64 KiB.')
+                dest=core.WORK/(p.stem+'-'+core.uuid.uuid4().hex[:8]+p.suffix)
+                shutil.copyfile(p,dest);self.files.append(dest.name)
+            except Exception as ex:messagebox.showwarning('Arquivo',str(ex))
+        self.filelabel.configure(text=' • '.join(self.files)[:120] or 'Nenhum arquivo selecionado')
+    def clear_files(self):
+        if not self.running:self.files=[];self.filelabel.configure(text='Nenhum arquivo selecionado')
+    def start(self):
+        if self.running:return
+        try:
+            name=self.model.get();mode=self.mode.get();goal=self.goal.get('1.0','end').strip()
+            core.allowed_model(name,self.models,mode);self.job=core.make_job(self.team,goal,name,mode,list(self.files))
+        except Exception as ex:messagebox.showwarning('Einward',str(ex));return
+        self.running=True;self.selected=self.job;self.runbtn.configure(state='disabled');self.cancelbtn.configure(state='normal');self.status.configure(text='Iniciando…')
+        def worker():
+            try:core.execute(self.job)
+            except Exception as ex:self.job['status']='failed';self.job['error']=str(ex)
+        threading.Thread(target=worker,daemon=True).start()
+    def cancel(self):
+        if self.running:self.job['cancel']=True;self.cancelbtn.configure(state='disabled')
+    def render(self,j):
+        steps=list(j.get('steps',[]));self.progress['value']=len(steps);self.status.configure(text=j['status']+'  ·  '+str(j.get('active') or ''),fg=TEAL if j['status']!='failed' else '#FBBF84')
+        parts=[]
+        for s in steps:parts.append(s['role'].upper()+'  /  '+str(s['seconds'])+' s\n'+s['text'])
+        if j.get('error'):parts.append('ERROR: '+j['error'])
+        if j.get('verification'):
+            parts.append('AUDITORIA  /  Revisão humana necessária\n'+'\n'.join(('PASS' if c['passed'] else 'FAIL')+' · '+c['check']+' · '+c['scope'] for c in j['verification']['checks']))
+        txt='\n\n'.join(parts);self.output.configure(state='normal');self.output.delete('1.0','end');self.output.insert('1.0',txt);self.output.configure(state='disabled');self.output.see('end')
+    def tick(self):
+        while not self.q.empty():
+            _,(models,err)=self.q.get_nowait();self.refreshing=False;self.models=models;old=self.model.get();names=[x['name'] for x in models];self.model['values']=names
+            if old in names:self.model.set(old)
+            elif names:self.model.set(next((n for n in names if n=='qwen3:1.7b'),names[0]))
+            else:self.model.set('')
+            self.health.configure(text='● Motor local conectado' if not err else 'Ollama indisponível',fg=TEAL if not err else '#FBBF84')
+            if err:self.status.configure(text='Instale/inicie o Ollama para usar as equipes.')
+        m=core.hardware();self.hw.configure(text=str(m['free_gib'])+' GiB livres  /  '+str(m['total_gib'])+' GiB RAM  /  '+m['profile'])
+        if self.selected:
+            sig=(self.selected.get('status'),self.selected.get('active'),len(self.selected.get('steps',[])))
+            if getattr(self,'sig',None)!=sig:self.sig=sig;self.render(self.selected)
+        if self.running and self.job.get('status') in ('completed','failed','cancelled'):self.running=False;self.cancelbtn.configure(state='disabled')
+        self.runbtn.configure(state='normal' if self.models and not self.running else 'disabled')
+        self.root.after(350,self.tick)
+    def open_history(self):
+        if self.running:return
+        win=tk.Toplevel(self.root);win.title('Einward | Histórico');win.configure(bg=BG);win.geometry('680x420')
+        rows=[]
+        for p in sorted(core.DATA.glob('*.json'),key=lambda x:x.stat().st_mtime,reverse=True)[:100]:
+            try:rows.append(json.loads(p.read_text(encoding='utf-8')))
+            except Exception:pass
+        lb=tk.Listbox(win,bg=PANEL,fg=TEXT,selectbackground=EDGE,relief='flat');lb.pack(fill='both',expand=True,padx=15,pady=15)
+        for j in rows:lb.insert('end',j['status']+' · '+j['team']+' · '+j['goal'][:85])
+        def pick():
+            if lb.curselection():self.selected=rows[lb.curselection()[0]];self.sig=None;self.render(self.selected);win.destroy()
+        self.btn(win,'Abrir missão',pick).pack(pady=8);lb.bind('<Double-1>',lambda e:pick())
+    def open_deliveries(self):
+        import os
+        os.startfile(str(core.ART))
+    def close(self):
+        if self.running:
+            messagebox.showinfo('Einward','Cancele a missão e aguarde a etapa atual terminar antes de fechar.');return
+        self.root.destroy()
+def main():
+    import ctypes, os
+    root=tk.Tk()
+    if os.name=='nt':
+        kernel=ctypes.WinDLL('kernel32',use_last_error=True)
+        kernel.CreateMutexW.restype=ctypes.c_void_p
+        mutex=kernel.CreateMutexW(None,False,'Local\\EinwardNativeClient')
+        if not mutex or ctypes.get_last_error()==183:
+            root.withdraw();messagebox.showinfo('Einward','O aplicativo já está aberto.');root.destroy();return
+    app=App(root);root.mainloop()
+if __name__=='__main__':main()

@@ -1,10 +1,9 @@
-import ast, re, ctypes, json, os, secrets, threading, time, uuid, urllib.request, urllib.error, webbrowser, sys, hashlib
+import ast, re, ctypes, json, os, secrets, threading, time, uuid, urllib.request, urllib.error, sys, hashlib
 from pathlib import Path
 import evidence_tools as ev
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 ROOT=Path(sys.executable).resolve().parent if getattr(sys,'frozen',False) else Path(__file__).resolve().parent
 ASSETS=Path(getattr(sys,'_MEIPASS',ROOT))
-VERSION='0.2.0-beta'
+VERSION='0.3.0-beta'
 ART=ROOT/'deliveries'; ART.mkdir(exist_ok=True)
 DATA=ROOT/'missions'; DATA.mkdir(exist_ok=True)
 WORK=ROOT/'workspace'; WORK.mkdir(exist_ok=True)
@@ -94,52 +93,3 @@ def execute(job,gen=generate):
 def make_job(team,goal,model,mode,files=None):
     if team not in TEAMS or mode not in MODES or not isinstance(goal,str) or not 1<=len(goal.strip())<=8000: raise ValueError('Invalid mission.')
     return dict(id=uuid.uuid4().hex,team=team,goal=goal.strip(),model=model,mode=mode,inputs=inputs(files or []),steps=[],status='queued',active=None,created=time.time())
-class Handler(BaseHTTPRequestHandler):
-    def reply(self,status,obj):
-        b=json.dumps(obj,ensure_ascii=False).encode(); self.send_response(status); self.send_header('Content-Type','application/json; charset=utf-8'); self.send_header('Cache-Control','no-store'); self.send_header('X-Content-Type-Options','nosniff'); self.end_headers(); self.wfile.write(b)
-    def auth(self): return self.headers.get('X-Einward-Token')==TOKEN and self.headers.get('Host')=='127.0.0.1:8765'
-    def do_GET(self):
-        if self.headers.get('Host')!='127.0.0.1:8765': return self.reply(403,{'error':'Host denied'})
-        if self.path=='/':
-            b=(ASSETS/'index.html').read_text(encoding='utf-8').replace('__TOKEN__',TOKEN).encode(); self.send_response(200); self.send_header('Content-Type','text/html; charset=utf-8'); self.send_header('Cache-Control','no-store'); self.send_header('Content-Security-Policy',"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'"); self.end_headers(); self.wfile.write(b); return
-        if not self.auth(): return self.reply(403,{'error':'Unauthorized'})
-        if self.path=='/api/status':
-            try: ms=models(); err=None
-            except Exception as e: ms=[]; err=str(e)
-            return self.reply(200,{'version':VERSION,'teams':TEAMS,'models':ms,'hardware':hardware(),'files':[p.name for p in WORK.iterdir() if p.is_file()],'engine_error':err})
-        if self.path=='/api/jobs':
-            rows=[]
-            for p in sorted(DATA.glob('*.json'),key=lambda p:p.stat().st_mtime,reverse=True)[:50]:
-                try: rows.append(json.loads(p.read_text(encoding='utf-8')))
-                except (ValueError,OSError): pass
-            return self.reply(200,rows)
-        return self.reply(404,{'error':'Not found'})
-    def do_POST(self):
-        if not self.auth() or self.headers.get('Origin')!='http://127.0.0.1:8765': return self.reply(403,{'error':'Unauthorized'})
-        try:
-            n=int(self.headers.get('Content-Length','0'))
-            if not 0<n<=65536: raise ValueError('Invalid request length.')
-            body=json.loads(self.rfile.read(n))
-            if self.path=='/api/run':
-                with LOCK:
-                    if any(j['status'] in ('queued','running') for j in JOBS.values()): return self.reply(409,{'error':'One mission at a time to preserve memory.'})
-                    allowed_model(body['model'],models(),body['mode']); job=make_job(body['team'],body['goal'],body['model'],body['mode'],body.get('files')); JOBS[job['id']]=job; save(job); threading.Thread(target=execute,args=(job,),daemon=True).start()
-                return self.reply(202,{'id':job['id']})
-            if self.path=='/api/cancel':
-                job=JOBS.get(body['id'])
-                if not job or job['status'] not in ('queued','running'): return self.reply(404,{'error':'Mission not running'})
-                job['cancel']=True; return self.reply(200,{'ok':True})
-            return self.reply(404,{'error':'Not found'})
-        except Exception as e: return self.reply(400,{'error':str(e)})
-def main():
-    try: server=ThreadingHTTPServer(('127.0.0.1',8765),Handler)
-    except OSError:
-        print('Port 8765 occupied. Close the existing Einward instance.'); return
-    for p in DATA.glob('*.json'):
-        try:
-            j=json.loads(p.read_text(encoding='utf-8'))
-            if j['status'] in ('queued','running'): j['status']='interrupted'; j['active']=None; save(j)
-        except (OSError,ValueError,KeyError): pass
-    if '--no-browser' not in sys.argv: threading.Timer(.8,lambda:webbrowser.open('http://127.0.0.1:8765')).start()
-    print('Einward: http://127.0.0.1:8765',flush=True); server.serve_forever()
-if __name__=='__main__': main()
