@@ -13,6 +13,7 @@ import docker_verifier as sandbox
 import gguf_directory as directory
 from team_memory import Memory
 import role_router as router
+import team_workflow as workflows
 
 BG='#0B1020'; PANEL='#141D31'; EDGE='#293956'; TEXT='#F1F5F9'; MUTED='#ACBAD2'; BLUE='#78B7FF'; VIOLET='#B8A6FF'; TEAL='#2DD4BF'
 DESCRIPTIONS={'developer':'Software & code','research':'Science & evidence','business':'Strategy & operations','creator':'Content & marketing','auditor':'Quality & risk','data':'Data & automation','universal':'General missions'}
@@ -52,6 +53,7 @@ class App:
         self.btn(toolrow,'Sandbox Python',self.set_sandbox).pack(side='left',padx=5)
         self.btn(toolrow,'Memória',self.manage_memory).pack(side='left',padx=5)
         self.btn(toolrow,'Modelos por agente',self.set_role_models).pack(side='left',padx=5)
+        self.btn(task,'Orquestrar várias equipes',self.configure_workflow).pack(anchor='w',pady=(4,0))
         self.filelabel=self.label(task,'Nenhum arquivo selecionado',MUTED,9,PANEL);self.filelabel.pack(anchor='w',pady=(5,0))
         self.runbtn=self.btn(task,'INICIAR MISSÃO  →',self.start,BLUE,'#101728');self.runbtn.pack(fill='x',pady=(10,0));self.runbtn.configure(state='disabled')
         hw=self.panel(right,'Motor local')
@@ -136,6 +138,46 @@ class App:
         propose_btn=self.btn(win,'Sugerir com IA',propose);propose_btn.pack(side='left',padx=10,pady=10)
         self.btn(win,'Autorizar plano',save_tools,BLUE,BG).pack(side='left',padx=14,pady=10)
         self.btn(win,'Remover plano',lambda:(setattr(self,'tool_plan',[]),win.destroy())).pack(side='left',pady=10)
+    def configure_workflow(self):
+        if self.running or self.planning or self.pulling:return
+        if self.backend_config:messagebox.showinfo('Workflow','Fluxos multi-equipe usam Ollama nesta beta.');return
+        goal=self.goal.get('1.0','end').strip();name=self.model.get();mode=self.mode.get()
+        try:
+            if not 1<=len(goal)<=2000:raise ValueError('Defina uma missão de até 2000 caracteres.')
+            core.allowed_model(name,self.models,mode)
+        except Exception as ex:messagebox.showwarning('Workflow',str(ex));return
+        win=tk.Toplevel(self.root);win.title('Workflow multi-equipe');win.geometry('780x530');win.configure(bg=BG);win.transient(self.root);win.grab_set()
+        self.label(win,'Orquestração entre equipes',TEXT,16).pack(anchor='w',padx=14,pady=10)
+        self.label(win,'Até 5 tarefas sequenciais. Sem arquivos, sandbox, ferramentas ou memória da missão comum.',MUTED,10).pack(anchor='w',padx=14)
+        self.label(win,'Modelo: '+name+' | Perfil: '+mode,MUTED,10).pack(anchor='w',padx=14,pady=4)
+        box=tk.Text(win,bg=PANEL,fg=TEXT,insertbackground=TEXT,wrap='word');box.pack(fill='both',expand=True,padx=14,pady=10)
+        example=[{'id':'draft','team':'creator','goal':goal[:600],'depends_on':[],'criteria':[]},{'id':'review','team':'auditor','goal':'Review the prior draft; identify concrete issues.','depends_on':['draft'],'criteria':[]}]
+        box.insert('1.0',json.dumps(example,ensure_ascii=False,indent=2))
+        bar=tk.Frame(win,bg=BG);bar.pack(fill='x',padx=14,pady=10)
+        def propose():
+            if self.planning or self.running or self.pulling:return
+            self.planning=True;proposal_btn.configure(state='disabled');approve_btn.configure(state='disabled')
+            box.delete('1.0','end');box.insert('1.0','Gerando proposta local. Nenhuma tarefa será executada.')
+            def worker():
+                try:self.q.put(('workflow_proposal',(win,box,proposal_btn,approve_btn,workflows.proposal(goal,name,mode,core.generate),None)))
+                except Exception as ex:self.q.put(('workflow_proposal',(win,box,proposal_btn,approve_btn,None,str(ex))))
+            threading.Thread(target=worker,daemon=True).start()
+        def approve():
+            if self.planning or self.running or self.pulling:return
+            try:
+                plan=workflows.parse(box.get('1.0','end'));w=workflows.make(goal,name,mode,plan)
+                core.allowed_model(name,core.models(),mode)
+            except Exception as ex:messagebox.showwarning('Workflow',str(ex),parent=win);return
+            summary='\n'.join(t['id']+' · '+t['team']+' · '+t['goal'] for t in plan)
+            if not messagebox.askyesno('Autorizar workflow','Executar '+str(len(plan))+' tarefas (até '+str(5*len(plan))+' inferências)?\n\n'+summary,parent=win):return
+            w['approved']=True;w['approved_at']=time.time();win.destroy()
+            self.job=w;self.selected=w;self.running=True;self.cancelbtn.configure(state='normal');self.roles.configure(text='Workflow: '+' → '.join(t['team'] for t in plan),wraplength=400)
+            def worker():
+                seq=router.Sequential(core.ollama,core.allowed_model,core.models,core.generate,lambda:w.get('cancel',False))
+                workflows.execute(w,core,seq)
+            self.mission_thread=threading.Thread(target=worker,daemon=True);self.mission_thread.start()
+        proposal_btn=self.btn(bar,'Sugerir plano com IA',propose);proposal_btn.pack(side='left')
+        approve_btn=self.btn(bar,'Autorizar e executar',approve,BLUE,BG);approve_btn.pack(side='right')
     def set_role_models(self):
         if self.running or self.planning or self.pulling:return
         if self.backend_config:messagebox.showinfo('Einward','Modelos por agente disponíveis somente com Ollama nesta versão.');return
@@ -255,8 +297,10 @@ class App:
     def cancel(self):
         if self.running:self.job['cancel']=True;self.cancelbtn.configure(state='disabled')
     def render(self,j):
-        steps=list(j.get('steps',[]));self.progress['maximum']=max(4,len(steps));self.progress['value']=len(steps);self.status.configure(text=j['status']+'  ·  '+str(j.get('active') or ''),fg=TEAL if j['status']!='failed' else '#FBBF84')
+        steps=list(j.get('steps',[]));self.progress['maximum']=len(j['plan']) if j.get('team')=='workflow' else max(4,len(steps));self.progress['value']=len(j.get('tasks',{})) if j.get('team')=='workflow' else len(steps);self.status.configure(text=j['status']+'  ·  '+str(j.get('active') or ''),fg=TEAL if j['status']!='failed' else '#FBBF84')
         parts=[]
+        if j.get('team')=='workflow':
+            parts.append('WORKFLOW / '+ '\n'.join(t['id']+' · '+t['team']+' · '+j.get('tasks',{}).get(t['id'],{}).get('state','pending') for t in j['plan']))
         for t in j.get('tool_results',[]):parts.append('FERRAMENTA / '+t['op']+'\n'+json.dumps(t['summary'],ensure_ascii=False)+'\nArquivo: '+t['name'])
         for s in steps:parts.append(s['role'].upper()+'  /  '+s.get('model','')+'  /  '+str(s['seconds'])+' s\n'+s['text'])
         if j.get('error'):parts.append('ERROR: '+j['error'])
@@ -269,6 +313,12 @@ class App:
     def tick(self):
         while not self.q.empty():
             kind,payload=self.q.get_nowait()
+            if kind=='workflow_proposal':
+                self.planning=False
+                win,box,proposal_btn,approve_btn,plan,err=payload
+                if win.winfo_exists():
+                    proposal_btn.configure(state='normal');approve_btn.configure(state='normal');box.delete('1.0','end');box.insert('1.0',json.dumps(plan,ensure_ascii=False,indent=2) if err is None else 'Proposta recusada: '+err)
+                continue
             if kind=='proposal':
                 self.planning=False
                 win,box,btn,plan,err=payload
@@ -288,9 +338,9 @@ class App:
             if err:self.status.configure(text='Instale/inicie o Ollama para usar as equipes.')
         m=core.hardware();self.hw.configure(text=str(m['free_gib'])+' GiB livres  /  '+str(m['total_gib'])+' GiB RAM  /  '+m['profile'])
         if self.selected:
-            sig=(self.selected.get('status'),self.selected.get('active'),len(self.selected.get('steps',[])))
+            sig=(self.selected.get('status'),self.selected.get('active'),len(self.selected.get('steps',[])),len(self.selected.get('tasks',{})))
             if getattr(self,'sig',None)!=sig:self.sig=sig;self.render(self.selected)
-        if self.running and self.job.get('status') in ('completed','failed','cancelled') and (self.mission_thread is None or not self.mission_thread.is_alive()):self.running=False;self.cancelbtn.configure(state='disabled')
+        if self.running and self.job.get('status') in ('completed','failed','cancelled','needs_revision') and (self.mission_thread is None or not self.mission_thread.is_alive()):self.running=False;self.cancelbtn.configure(state='disabled')
         self.runbtn.configure(state='normal' if (self.models or self.backend_config) and not self.running and not self.pulling and not self.planning else 'disabled')
         self.root.after(350,self.tick)
     def configure_backend(self):

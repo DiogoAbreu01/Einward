@@ -1,4 +1,4 @@
-# Einward 0.10.0 beta
+# Einward 0.11.0 beta
 Native Windows local multi-agent application. Seven teams. No browser UI or paid inference API.
 ## Install
 Use EinwardSetup.exe (unsigned, per-user installer), or extract the complete portable ZIP and open Einward.exe. Install/start Ollama separately, or explicitly choose a trusted compatible llama-server.exe and GGUF file using the experimental backend selector. Download a local model in the app. Python is bundled; no models are distributed. Packaged versions store data in %LOCALAPPDATA%\Einward\data. Previous portable beta data is not automatically migrated.
@@ -10,6 +10,8 @@ Attach source files, open Ferramentas autorizadas and enter a JSON array of oper
 - json_keys: source (JSON object)
 - text_lines: source (text)
 Each object also includes op. Outputs are saved with hashes in mission artifacts. Operations have bounded sizes and basic CSV formula neutralization. This is an explicit tool allowlist, not a general-purpose OS sandbox.
+## Multi-team workflows
+Set a mission and select Orquestrar várias equipes. The optional local planner proposes a JSON list of tasks for review; nothing runs until explicitly approved. Each plan contains 1–5 sequential tasks, each with an assigned team, goal, unique ID, literal acceptance criteria and dependencies on earlier tasks. Tasks with failed dependencies are blocked. A combined Markdown report and individual mission records are stored locally. Prior outputs are passed as bounded untrusted excerpts with hashes; literal criteria do not certify semantic quality. This beta uses one Ollama model per workflow; normal mission attachments, tool permissions, sandbox and memory selections do not carry over. Cancellation is cooperative between inference calls.
 ## Role routing
 With Ollama, select optional installed local models for each of the four roles. The application switches sequentially, requests unloading of the previous mission model, waits for Ollama to report it unloaded, and rechecks the RAM budget before loading the next one. Do not share the same Ollama instance with concurrent workloads when using this mode. The previous selected model can be unloaded even if another client used it. No cloud models. GGUF remains single-model per mission.
 ## Team memory

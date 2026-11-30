@@ -1,7 +1,7 @@
 # Run from source directory with Python 3.11 and pinned build requirements installed.
 $ErrorActionPreference='Stop'
 Set-Location $PSScriptRoot
-$version='0.10.0-beta'
+$version='0.11.0-beta'
 python -m unittest -q
 if($LASTEXITCODE -ne 0){throw 'Tests failed'}
 python -m PyInstaller --noconfirm --onedir --windowed --name Einward desktop.py

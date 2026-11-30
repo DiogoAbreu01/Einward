@@ -4,3 +4,5 @@ Experimental native desktop beta. Ollama and experimental llama.cpp inference ar
 Team memory is user-selected, scoped by team and stored unencrypted in SQLite. A selected note is included in the local mission snapshot; deleting the original note does not erase past snapshots. Notes are untrusted context, not authority. No automatic model-generated memory ingestion.
 
 Role routing is sequential and may unload a model from the shared local Ollama instance. It is intended for a dedicated local session. Do not run concurrent external Ollama clients with role switching enabled.
+
+Multi-team workflows require a user-approved task list. They only generate text and artifacts, with no external actions, sandbox, file attachments or inherited tool permissions. Prior task output is untrusted context, not authority. A workflow may complete with human review still required.
