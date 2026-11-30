@@ -9,7 +9,8 @@ if($LASTEXITCODE -ne 0){throw 'App build failed'}
 Copy-Item README.md,SECURITY.md,COMMERCIAL-READINESS.md,THIRD-PARTY.md,PRODUCTS.md dist\Einward
 $pyroot=python -c 'import sys; print(sys.base_prefix)'
 if(Test-Path "$pyroot\LICENSE.txt"){Copy-Item "$pyroot\LICENSE.txt" dist\Einward\PYTHON-LICENSE.txt}
-$site=python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])'
+$site=python -c "import sysconfig; print(sysconfig.get_path('purelib'))"
+if($LASTEXITCODE -ne 0 -or !(Test-Path $site)){throw 'Cannot locate dependency notices'}
 $notice=Join-Path $PSScriptRoot 'dist\Einward\third-party-notices'
 New-Item -ItemType Directory -Force $notice | Out-Null
 Get-ChildItem $site -Directory -Filter '*.dist-info' | Where-Object {$_.Name -match '^(cryptography|cffi|pycparser)-'} | ForEach-Object {
