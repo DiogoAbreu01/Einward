@@ -21,4 +21,19 @@ class ArithmeticTests(unittest.TestCase):
             f=chr(96)*3; out=f+'python\ndef add(a,b):\n return a+b\n'+f
             e.execute(j,lambda *args:{'text':out,'tokens':1,'seconds':.1,'sha256':hashlib.sha256(out.encode()).hexdigest()})
             self.assertTrue(next(c for c in j['verification']['checks'] if c['check']=='Arithmetic behavior tests')['passed'])
+
+class NormalizeTests(unittest.TestCase):
+    def test_wrap_verified(self):
+        import arithmetic_verifier as a,hashlib
+        spec={'function':'area','cases':[{'args':[3,7],'expected':21},{'args':[0,9],'expected':0}]}
+        raw='def area(a,b):\n    return a*b'
+        r={'text':raw,'sha256':hashlib.sha256(raw.encode()).hexdigest()}
+        n=a.normalize_delivery(r,spec)
+        self.assertTrue(a.check_output(n['text'],spec)['passed'])
+        self.assertEqual(n['raw_model_output'],raw)
+        self.assertEqual(n['raw_model_sha256'],r['sha256'])
+        for bad in ['Explanation: '+raw,'def area(a,b):\n    return a+b','import os\n'+raw]:
+            self.assertEqual(a.normalize_delivery({'text':bad},spec),{'text':bad})
+        self.assertEqual(a.normalize_delivery(dict(r,truncated=True),spec),dict(r,truncated=True))
+
 if __name__=='__main__':unittest.main()

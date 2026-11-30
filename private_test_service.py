@@ -20,7 +20,7 @@ class LocalServer(HTTPServer):
     def __init__(self,adapter,admin_token,port=0):
         if not isinstance(admin_token,str) or not re.fullmatch(r'[A-Za-z0-9_-]{43}',admin_token):raise ValueError('Use a random 32-byte admin token')
         self.adapter=adapter;self.admin_token=admin_token
-        self.limits={p:RateLimit(n) for p,n in (('/test/orders',20),('/test/webhook',120),('/test/claim',60),('/test/recover',10))}
+        self.limits={p:RateLimit(n) for p,n in (('/test/orders',20),('/test/webhook',120),('/test/claim',60),('/test/recover',10),('/test/reconcile-refund',20))}
         super().__init__(('127.0.0.1',port),Handler)
     def get_request(self):
         sock,addr=super().get_request();sock.settimeout(10);return sock,addr
@@ -72,6 +72,11 @@ class Handler(BaseHTTPRequestHandler):
                 if len(sig)!=1:raise PermissionError('Denied')
                 state=self.server.adapter.handle(self.body(),sig[0])
                 self.reply(200,{'state':state})
+            elif self.path=='/test/reconcile-refund':
+                if not hmac.compare_digest(self.token(),self.server.admin_token):raise PermissionError('Denied')
+                data=json.loads(self.body())
+                if not isinstance(data,dict) or set(data)!={'order_id'}:raise ValueError('Invalid order')
+                self.reply(200,self.server.adapter.reconcile_refund(data['order_id']))
             elif self.path=='/test/recover':
                 token=self.token();data=json.loads(self.body())
                 if not isinstance(data,dict) or set(data)!={'order_id'}:raise ValueError('Invalid recovery')

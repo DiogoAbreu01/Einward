@@ -12,7 +12,7 @@ from activation import Activation
 ROOT=(Path(os.environ.get('LOCALAPPDATA',str(Path.home())))/'Einward'/'data') if getattr(sys,'frozen',False) else Path(__file__).resolve().parent
 ROOT.mkdir(parents=True,exist_ok=True)
 ASSETS=Path(getattr(sys,'_MEIPASS',ROOT))
-VERSION='0.14.0-beta'
+VERSION='0.15.0-beta'
 ART=ROOT/'deliveries'; ART.mkdir(exist_ok=True)
 DATA=ROOT/'missions'; DATA.mkdir(exist_ok=True)
 WORK=ROOT/'workspace'; WORK.mkdir(exist_ok=True)
@@ -87,6 +87,9 @@ def verify_delivery(job):
     return {'checks':checks,'quality':'requires_human_review','note':'Agent review is not independent proof. No generated code was executed; no external evidence was verified.'}
 def save(job): atomic(DATA/(job['id']+'.json'),job)
 def generate_final(gen,model,role,instruction,context,mode,job):
+    if job.get('arithmetic_spec'):
+        result=gen(model,role,instruction+' Return exactly one fenced Python block.',context,mode)
+        return arithmetic.normalize_delivery(result,job['arithmetic_spec'])
     spec=job.get('output_contract',{})
     if gen is generate:
         if spec.get('json_fields'):return gen(model,role,instruction,context,mode,output_schema=contract.schema(spec))

@@ -19,8 +19,10 @@ class StripeTests(unittest.TestCase):
         self.ident=self.s.new_order('developer');self.sid='cs_test_Synthetic123'
         self.api.create.return_value={'id':self.sid,'url':'https://checkout.stripe.com/c/pay/test','livemode':False}
         self.s.create_session(self.ident)
-        self.session={'livemode':False,'id':self.sid,'mode':'payment','client_reference_id':self.ident,'payment_status':'paid','status':'complete','amount_total':100,'currency':'brl'}
+        self.session={'livemode':False,'id':self.sid,'mode':'payment','client_reference_id':self.ident,'payment_status':'paid','status':'complete','amount_total':100,'currency':'brl','payment_intent':'pi_Synthetic'}
         self.api.retrieve.return_value=self.session
+        self.mock.v1.payment_intents.retrieve.return_value={'id':'pi_Synthetic','livemode':False,'status':'succeeded','amount_received':100,'currency':'brl','latest_charge':'ch_Synthetic'}
+        self.mock.v1.charges.retrieve.return_value={'id':'ch_Synthetic','livemode':False,'payment_intent':'pi_Synthetic','paid':True,'captured':True,'amount':100,'currency':'brl','amount_refunded':0,'refunded':False}
         self.api.line_items.list.return_value={'has_more':False,'data':[{'quantity':1,'price':{'id':'price_developer'},'amount_total':100}]}
         self.event={'id':'evt_synthetic','object':'event','type':'checkout.session.completed','livemode':False,'data':{'object':{'id':self.sid,'payment_status':'paid'}}}
     def signed(self,event=None,old=0):
@@ -59,6 +61,22 @@ class StripeTests(unittest.TestCase):
         with self.assertRaises(ValueError):self.handle()
     def test_pending(self):
         self.session['payment_status']='unpaid';self.assertEqual(self.handle(),'pending')
+    def test_refunded_before_fulfillment(self):
+        self.mock.v1.charges.retrieve.return_value.update(amount_refunded=100,refunded=True)
+        self.assertEqual(self.handle(),'refunded')
+        with self.s.connect() as c:self.assertIsNone(c.execute('SELECT license FROM stripe_test_orders').fetchone()[0])
+    def test_partial_review(self):
+        self.mock.v1.charges.retrieve.return_value.update(amount_refunded=25)
+        self.assertEqual(self.handle(),'partial_review')
+        self.assertEqual(self.s.reconcile_refund(self.ident),{'state':'partial_review','amount_refunded':25})
+    def test_refund_mismatch(self):
+        self.mock.v1.charges.retrieve.return_value.update(payment_intent='pi_Other')
+        with self.assertRaises(ValueError):self.handle()
+    def test_refund_monotonic(self):
+        self.mock.v1.charges.retrieve.return_value.update(amount_refunded=100,refunded=True)
+        self.assertEqual(self.s.reconcile_refund(self.ident)['state'],'refunded')
+        self.mock.v1.charges.retrieve.return_value.update(amount_refunded=0,refunded=False)
+        self.assertEqual(self.handle(),'refunded')
     def test_wrong_amount(self):
         self.session['amount_total']=101
         with self.assertRaises(ValueError):self.handle()

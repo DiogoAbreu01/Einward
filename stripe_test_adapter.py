@@ -35,6 +35,7 @@ class Checkout:
             columns={r[1] for r in c.execute('PRAGMA table_info(stripe_test_orders)')}
             if 'claim_hash' not in columns:c.execute('ALTER TABLE stripe_test_orders ADD COLUMN claim_hash TEXT')
             if 'recovery_hash' not in columns:c.execute('ALTER TABLE stripe_test_orders ADD COLUMN recovery_hash TEXT')
+            if 'refund_amount' not in columns:c.execute('ALTER TABLE stripe_test_orders ADD COLUMN refund_amount INTEGER NOT NULL DEFAULT 0')
     @contextmanager
     def connect(self):
         c=sqlite3.connect(self.db,timeout=10)
@@ -66,8 +67,8 @@ class Checkout:
         digest=lambda x:hashlib.sha256(x.encode('ascii')).hexdigest()
         with self.connect() as c:
             c.execute('BEGIN IMMEDIATE')
-            row=c.execute('SELECT recovery_hash,license FROM stripe_test_orders WHERE id=?',(ident,)).fetchone()
-            if not row or not row[0] or not hmac.compare_digest(row[0],digest(recovery)) or not row[1]:raise PermissionError('Recovery denied')
+            row=c.execute('SELECT recovery_hash,license,refund_amount FROM stripe_test_orders WHERE id=?',(ident,)).fetchone()
+            if not row or not row[0] or not hmac.compare_digest(row[0],digest(recovery)) or not row[1] or row[2]>0:raise PermissionError('Recovery denied')
             lic.verify(row[1],self.public)
             token,new_recovery=secrets.token_urlsafe(32),secrets.token_urlsafe(32)
             c.execute('UPDATE stripe_test_orders SET claim_hash=?,recovery_hash=? WHERE id=?',(digest(token),digest(new_recovery),ident))
@@ -76,8 +77,9 @@ class Checkout:
         if not isinstance(ident,str) or not re.fullmatch(r'[a-f0-9]{32}',ident) or not isinstance(token,str) or not re.fullmatch(r'[A-Za-z0-9_-]{43}',token):raise PermissionError('Claim denied')
         digest=hashlib.sha256(token.encode('ascii')).hexdigest()
         with self.connect() as c:
-            row=c.execute('SELECT claim_hash,license FROM stripe_test_orders WHERE id=?',(ident,)).fetchone()
+            row=c.execute('SELECT claim_hash,license,refund_amount FROM stripe_test_orders WHERE id=?',(ident,)).fetchone()
         if not row or not row[0] or not hmac.compare_digest(row[0],digest):raise PermissionError('Claim denied')
+        if row[2]>0:raise PermissionError('Claim denied')
         if not row[1]:return None
         lic.verify(row[1],self.public)
         return row[1]
@@ -92,6 +94,31 @@ class Checkout:
         with self.connect() as c:
             if c.execute('UPDATE stripe_test_orders SET session=? WHERE id=? AND session IS NULL',(sid,ident)).rowcount!=1:raise ValueError('Session already assigned')
         return url
+    def verified_refund(self,s,amount,currency):
+        pi=s.get('payment_intent')
+        if not isinstance(pi,str) or not re.fullmatch(r'pi_[A-Za-z0-9]+',pi):raise ValueError('Missing payment intent')
+        intent=mapping(self.client.v1.payment_intents.retrieve(pi))
+        ch=intent.get('latest_charge')
+        if intent.get('livemode') is not False or intent.get('id')!=pi or intent.get('status')!='succeeded' or intent.get('amount_received')!=amount or intent.get('currency')!=currency or not isinstance(ch,str) or not re.fullmatch(r'ch_[A-Za-z0-9]+',ch):raise ValueError('Payment intent mismatch')
+        charge=mapping(self.client.v1.charges.retrieve(ch))
+        r=charge.get('amount_refunded')
+        if charge.get('livemode') is not False or charge.get('id')!=ch or charge.get('payment_intent')!=pi or charge.get('paid') is not True or charge.get('captured') is not True or charge.get('amount')!=amount or charge.get('currency')!=currency or type(r) is not int or not 0<=r<=amount:raise ValueError('Charge mismatch')
+        if charge.get('refunded') is not (r==amount):raise ValueError('Refund state mismatch')
+        return r
+    def reconcile_refund(self,ident):
+        if not isinstance(ident,str) or not re.fullmatch(r'[a-f0-9]{32}',ident):raise ValueError('Invalid order')
+        with self.connect() as c:row=c.execute('SELECT session,amount,currency FROM stripe_test_orders WHERE id=?',(ident,)).fetchone()
+        if not row or not row[0]:raise ValueError('Unknown session')
+        sid,amount,currency=row
+        s=mapping(self.client.v1.checkout.sessions.retrieve(sid))
+        if s.get('livemode') is not False or s.get('id')!=sid or s.get('mode')!='payment' or s.get('client_reference_id')!=ident or s.get('amount_total')!=amount or s.get('currency')!=currency:raise ValueError('Session mismatch')
+        if s.get('payment_status')!='paid' or s.get('status')!='complete':return {'state':'pending'}
+        refund=self.verified_refund(s,amount,currency)
+        with self.connect() as c:
+            c.execute('BEGIN IMMEDIATE')
+            c.execute('UPDATE stripe_test_orders SET refund_amount=max(refund_amount,?) WHERE id=?',(refund,ident))
+            refund=c.execute('SELECT refund_amount FROM stripe_test_orders WHERE id=?',(ident,)).fetchone()[0]
+        return {'state':'refunded' if refund==amount else 'partial_review' if refund else 'no_refund','amount_refunded':refund}
     def handle(self,raw,signature):
         if not isinstance(raw,bytes) or len(raw)>262144:raise ValueError('Invalid event body')
         event=mapping(stripe.Webhook.construct_event(raw,signature,self.secret,tolerance=300))
@@ -110,9 +137,12 @@ class Checkout:
         items=mapping(self.client.v1.checkout.sessions.line_items.list(sid,{'limit':2}))
         data=items.get('data',[])
         if items.get('has_more') is not False or len(data)!=1 or data[0].get('quantity')!=1 or (data[0].get('price') or {}).get('id')!=price or data[0].get('amount_total')!=amount:raise ValueError('Line item mismatch')
+        refund=self.verified_refund(s,amount,currency)
         with self.connect() as c:
             c.execute('BEGIN IMMEDIATE')
-            previous=c.execute('SELECT license FROM stripe_test_orders WHERE id=?',(ident,)).fetchone()[0]
+            c.execute('UPDATE stripe_test_orders SET refund_amount=max(refund_amount,?) WHERE id=?',(refund,ident))
+            previous,refund=c.execute('SELECT license,refund_amount FROM stripe_test_orders WHERE id=?',(ident,)).fetchone()
+            if refund:return 'refunded' if refund==amount else 'partial_review'
             if previous:return 'already_fulfilled'
             doc=admin.issue(self.issuer_key,self.password,SKU[sku])
             lic.verify(doc,self.public)

@@ -40,3 +40,14 @@ def check_output(text,spec):
     try:
         rows=verify(blocks[0],spec);return {'passed':all(x['passed'] for x in rows),'cases':rows}
     except (SyntaxError,ValueError,KeyError,TypeError,RecursionError) as ex:return {'passed':False,'cases':[],'error':str(ex)}
+
+def normalize_delivery(result,spec):
+    # Never extract fragments, remove prose, or change source code.
+    raw=result['text'];source=raw.strip()
+    if not source or chr(96)*3 in source or result.get('truncated'):return result
+    try:rows=verify(source,spec)
+    except (SyntaxError,ValueError,KeyError,TypeError,RecursionError):return result
+    if not rows or not all(x['passed'] for x in rows):return result
+    import hashlib
+    out=chr(96)*3+'python\n'+source+'\n'+chr(96)*3
+    return dict(result,text=out,sha256=hashlib.sha256(out.encode()).hexdigest(),raw_model_output=raw,raw_model_sha256=hashlib.sha256(raw.encode()).hexdigest(),format_normalization='validated Python fence only')

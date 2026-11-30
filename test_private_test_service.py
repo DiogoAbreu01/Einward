@@ -36,7 +36,9 @@ class ServiceTests(unittest.TestCase):
         status,data=self.post('/test/orders',{'sku':sku},self.admin);self.assertEqual(status,201)
         return data
     def event(self,order,paid=True):
-        self.api.retrieve.return_value={'livemode':False,'id':self.sid,'mode':'payment','client_reference_id':order['order_id'],'payment_status':'paid' if paid else 'unpaid','status':'complete','amount_total':100,'currency':'brl'}
+        self.api.retrieve.return_value={'livemode':False,'id':self.sid,'mode':'payment','client_reference_id':order['order_id'],'payment_status':'paid' if paid else 'unpaid','status':'complete','amount_total':100,'currency':'brl','payment_intent':'pi_Synthetic'}
+        self.mock.v1.payment_intents.retrieve.return_value={'id':'pi_Synthetic','livemode':False,'status':'succeeded','amount_received':100,'currency':'brl','latest_charge':'ch_Synthetic'}
+        self.mock.v1.charges.retrieve.return_value={'id':'ch_Synthetic','livemode':False,'payment_intent':'pi_Synthetic','paid':True,'captured':True,'amount':100,'currency':'brl','amount_refunded':0,'refunded':False}
         self.api.line_items.list.return_value={'has_more':False,'data':[{'quantity':1,'price':{'id':'price_developer'},'amount_total':100}]}
         raw=json.dumps({'id':'evt_local','object':'event','type':'checkout.session.completed','livemode':False,'data':{'object':{'id':self.sid}}}).encode()
         ts=int(time.time());sig=hmac.new(self.secret.encode(),str(ts).encode()+b'.'+raw,hashlib.sha256).hexdigest()
@@ -88,6 +90,14 @@ class ServiceTests(unittest.TestCase):
     def test_wrong_recovery(self):
         order=self.order();self.event(order)
         self.assertEqual(self.post('/test/recover',{'order_id':order['order_id']},order['claim_token'])[0],403)
+    def test_refund_blocks_redelivery(self):
+        order=self.order();self.event(order);claim={'order_id':order['order_id']}
+        self.assertEqual(self.post('/test/claim',claim,order['claim_token'])[0],200)
+        self.mock.v1.charges.retrieve.return_value.update(amount_refunded=100,refunded=True)
+        self.assertEqual(self.post('/test/reconcile-refund',claim,order['claim_token'])[0],403)
+        self.assertEqual(self.post('/test/reconcile-refund',claim,self.admin),(200,{'state':'refunded','amount_refunded':100}))
+        self.assertEqual(self.post('/test/claim',claim,order['claim_token'])[0],403)
+        self.assertEqual(self.post('/test/recover',claim,order['recovery_token'])[0],403)
     def test_wrong_claim(self):
         order=self.order();self.event(order)
         self.assertEqual(self.post('/test/claim',{'order_id':order['order_id']},secrets.token_urlsafe(32))[0],403)

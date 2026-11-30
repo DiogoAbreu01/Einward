@@ -1,4 +1,4 @@
-# Einward 0.14.0 beta
+# Einward 0.15.0 beta
 Native Windows local multi-agent application. Seven teams. No browser UI or paid inference API.
 ## Install
 Use EinwardSetup.exe (unsigned, per-user installer), or extract the complete portable ZIP and open Einward.exe. Install/start Ollama separately, or explicitly choose a trusted compatible llama-server.exe and GGUF file using the experimental backend selector. Download a local model in the app. Python is bundled; no models are distributed. Packaged versions store data in %LOCALAPPDATA%\Einward\data. Previous portable beta data is not automatically migrated.
@@ -38,3 +38,5 @@ The Products / licenses window displays individual team entitlements and runs an
 [Português](https://diogoabreu01.github.io/Einward/) · [English](https://diogoabreu01.github.io/Einward/en.html). Static demos and beta download. For optional commerce adapter tests install commerce-requirements.txt in an isolated environment; no real payment provider credentials required by the tests. See COMMERCIAL-LAUNCH.md.
 
 External beta feedback: [BETA-TESTING.md](BETA-TESTING.md). The private local checkout integration tests validate signed license retrieval and activation with temporary keys, not actual payments.
+
+For bounded arithmetic missions, the editor can add a Python fence to raw source only if the complete source passes the existing arithmetic verifier. Raw model output and hashes are preserved. The seven new synthetic Portuguese cases in validate_unseen_pt.py passed on Qwen 2B after this format correction; this is a small regression suite, not broad quality certification.

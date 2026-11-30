@@ -12,3 +12,6 @@ Source-only Ed25519 verifier supports individual teams or bundles, optional expi
 
 ## 0.14 activation integration
 Activation service, product catalog UI, entry-point permission checks, and encrypted-key administrator CLI are implemented. Tests simulate a trusted issuer in temporary directories. Public beta remains unlocked, with activation import disabled; no production issuer, actual commercial licenses, pricing or payments. Offline licenses can be copied and expiry depends on the local clock. A public-source client can be modified to bypass checks; do not describe offline activation as DRM or tamper-proof. Administrator keys must be generated and backed up by the owner outside the repository. Independent security review and code signing remain gates.
+
+## 0.15 regression
+The new seven-task Portuguese synthetic suite initially passed 6/7. The Developer raw code was correct but lacked a fence. A bounded formatting adapter now wraps only independently verified whole-source arithmetic functions and retains original evidence. Retest passed 7/7. Test-only refund reconciliation and delivery holds are source-only, not bundled as a public commerce service.
