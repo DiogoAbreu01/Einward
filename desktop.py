@@ -6,12 +6,13 @@ from pathlib import Path
 import einward as core
 import model_manager as manager
 import memory_planner as planner
+import arithmetic_verifier as arithmetic
 
 BG='#0B1020'; PANEL='#141D31'; EDGE='#293956'; TEXT='#F1F5F9'; MUTED='#ACBAD2'; BLUE='#78B7FF'; VIOLET='#B8A6FF'; TEAL='#2DD4BF'
 DESCRIPTIONS={'developer':'Software & code','research':'Science & evidence','business':'Strategy & operations','creator':'Content & marketing','auditor':'Quality & risk','data':'Data & automation','universal':'General missions'}
 class App:
     def __init__(self,root):
-        self.root=root; self.q=queue.Queue(); self.team='developer'; self.job=None; self.selected=None; self.models=[]; self.files=[]; self.running=False; self.refreshing=False; self.pulling=False; self.pull_cancel=False; self.buttons={}; self.history=[]
+        self.root=root; self.q=queue.Queue(); self.team='developer'; self.job=None; self.selected=None; self.models=[]; self.files=[]; self.running=False; self.refreshing=False; self.pulling=False; self.pull_cancel=False; self.arithmetic_spec=None; self.buttons={}; self.history=[]
         root.title('Einward | Local Intelligence'); root.geometry('1180x850'); root.minsize(800,600); root.configure(bg=BG)
         root.option_add('*Font',('Segoe UI',10))
         style=ttk.Style(root); style.theme_use('clam')
@@ -39,7 +40,7 @@ class App:
         self.label(fields,'Modelo local',MUTED,10,PANEL).grid(row=0,column=0,sticky='w');self.label(fields,'Perfil',MUTED,10,PANEL).grid(row=0,column=1,sticky='w',padx=(8,0))
         self.model=ttk.Combobox(fields,state='readonly');self.model.grid(row=1,column=0,sticky='ew')
         self.mode=ttk.Combobox(fields,state='readonly',values=['eco','balanced','deep']);self.mode.set('eco');self.mode.grid(row=1,column=1,sticky='ew',padx=(8,0))
-        frow=tk.Frame(task,bg=PANEL);frow.pack(fill='x',pady=(8,0));self.btn(frow,'+ Arquivos de contexto',self.add_files).pack(side='left');self.btn(frow,'Limpar',self.clear_files).pack(side='left',padx=5)
+        frow=tk.Frame(task,bg=PANEL);frow.pack(fill='x',pady=(8,0));self.btn(frow,'+ Arquivos de contexto',self.add_files).pack(side='left');self.btn(frow,'Limpar',self.clear_files).pack(side='left',padx=5);self.btn(frow,'Testes de código',self.set_tests).pack(side='left',padx=5)
         self.filelabel=self.label(task,'Nenhum arquivo selecionado',MUTED,9,PANEL);self.filelabel.pack(anchor='w',pady=(5,0))
         self.runbtn=self.btn(task,'INICIAR MISSÃO  →',self.start,BLUE,'#101728');self.runbtn.pack(fill='x',pady=(10,0));self.runbtn.configure(state='disabled')
         hw=self.panel(right,'Motor local')
@@ -88,13 +89,26 @@ class App:
                 shutil.copyfile(p,dest);self.files.append(dest.name)
             except Exception as ex:messagebox.showwarning('Arquivo',str(ex))
         self.filelabel.configure(text=' • '.join(self.files)[:120] or 'Nenhum arquivo selecionado')
+    def set_tests(self):
+        if self.running or self.team!='developer':
+            messagebox.showinfo('Einward','Selecione Developer e aguarde o fim da missão.');return
+        win=tk.Toplevel(self.root);win.title('Testes de comportamento');win.geometry('640x390');win.configure(bg=BG)
+        self.label(win,'Testes aritméticos restritos',TEXT,16).pack(anchor='w',padx=14,pady=10)
+        self.label(win,'Somente uma função com retorno aritmético. Nenhum código Python é executado.',MUTED,10).pack(anchor='w',padx=14)
+        box=tk.Text(win,bg=PANEL,fg=TEXT,insertbackground=TEXT,wrap='word');box.pack(fill='both',expand=True,padx=14,pady=10)
+        box.insert('1.0',json.dumps(self.arithmetic_spec or {'function':'add','cases':[{'args':[2,3],'expected':5},{'args':[-1,1],'expected':0}]},indent=2))
+        def save_tests():
+            try:self.arithmetic_spec=arithmetic.parse_spec(box.get('1.0','end'));win.destroy()
+            except Exception as ex:messagebox.showwarning('Testes',str(ex),parent=win)
+        self.btn(win,'Salvar testes',save_tests,BLUE,BG).pack(side='left',padx=14,pady=10)
+        self.btn(win,'Remover testes',lambda:(setattr(self,'arithmetic_spec',None),win.destroy())).pack(side='left',pady=10)
     def clear_files(self):
         if not self.running:self.files=[];self.filelabel.configure(text='Nenhum arquivo selecionado')
     def start(self):
         if self.running or self.pulling:return
         try:
             name=self.model.get();mode=self.mode.get();goal=self.goal.get('1.0','end').strip()
-            core.allowed_model(name,self.models,mode);self.job=core.make_job(self.team,goal,name,mode,list(self.files),[x.strip() for x in self.criteria.get().split(';') if x.strip()])
+            core.allowed_model(name,self.models,mode);self.job=core.make_job(self.team,goal,name,mode,list(self.files),[x.strip() for x in self.criteria.get().split(';') if x.strip()],self.arithmetic_spec if self.team=='developer' else None)
         except Exception as ex:messagebox.showwarning('Einward',str(ex));return
         self.running=True;self.selected=self.job;self.runbtn.configure(state='disabled');self.cancelbtn.configure(state='normal');self.status.configure(text='Iniciando…')
         def worker():
@@ -110,6 +124,9 @@ class App:
         if j.get('error'):parts.append('ERROR: '+j['error'])
         if j.get('verification'):
             parts.append('AUDITORIA  /  '+j['verification']['quality']+'\n'+'\n'.join(('PASS' if c['passed'] else 'FAIL')+' · '+c['check']+' · '+c['scope'] for c in j['verification']['checks']))
+        if j.get('verification'):
+            for c in j['verification']['checks']:
+                if c.get('details'):parts.append('TEST CASES\n'+json.dumps(c['details'],ensure_ascii=False,indent=2))
         txt='\n\n'.join(parts);self.output.configure(state='normal');self.output.delete('1.0','end');self.output.insert('1.0',txt);self.output.configure(state='disabled');self.output.see('end')
     def tick(self):
         while not self.q.empty():

@@ -1,15 +1,12 @@
-# Einward Desktop
-
-Native Windows application for local multi-agent intelligence. **0.4.1 beta — experimental, not commercial-certified.** Seven teams, four sequential roles and an optional bounded repair. No browser UI, no paid inference API. Local Ollama models; deterministic CSV/JSON/Python evidence, explicit literal acceptance checks, local history, artifact export and interrupted-session recovery.
-
-## Windows quick start
-Download the complete ZIP from Releases, extract into a writable folder, install/start [Ollama](https://ollama.com/download/windows), and double-click `Einward.exe`. Use Gerenciar modelos to download a model from the catalog. Downloads require internet and disk space; inference uses local models. Python is bundled, models are not. The executable is unsigned.
-
+# Einward 0.5.0 beta
+Native Windows local multi-agent application. Seven teams. No browser UI or paid inference API.
+## Install
+Use EinwardSetup.exe (unsigned, per-user installer), or extract the complete portable ZIP and open Einward.exe. Install/start Ollama separately. Download a local model in the app. Python is bundled; no models are distributed. New packaged versions store user data in %LOCALAPPDATA%\Einward\data, separate from binaries. Previous beta data is not automatically migrated. Back up old data before moving it.
+## Verification
+Developer supports optional JSON arithmetic test cases for one simple Python function, using a restricted AST interpreter (not exec/eval, not a general sandbox). It rejects imports, arbitrary calls, loops, attributes, decorators and unsupported expressions. Checks do not certify general semantic quality. Human review remains required.
 ## Memory
-Conservative RAM admission and model recommendation, context profiles, resident-model reuse, GGUF header and file-size preflight. The GGUF planner does not load models, extend RAM, alter page files or guarantee performance. Experimental 35B offloading is not validated. Do not bypass guards.
-
+GGUF preflight and bounded mmap benchmark. On one Ryzen 5 5500 / RX 580 / 16 GB desktop, Qwen 1.7B finished two single-prompt CLI trials (0 and 99 requested GPU layers). The latter is not independent proof of GPU placement. No 35B runtime validation or custom paging yet. No OS pagefile changes.
 ## Development
-Python 3.11 with Tk: `python desktop.py`. Tests: `python -m unittest -v`. Synthetic live benchmark (requires installed Qwen 2B and generates test files): `python validate_v04.py`. Build: `python -m pip install -r build-requirements.txt`, then `python -m PyInstaller --noconfirm --onedir --windowed --name Einward desktop.py`.
-
-## Limitations
-Literal checks and syntax checks are not semantic correctness. Model review can hallucinate. Computed evidence is available separately from model text. Generated code is never executed. Local files are not encrypted. Model download and hardware compatibility need wider testing. No commercial warranty, support SLA or model redistribution. Source is publicly viewable; no open-source license is granted; copyright reserved pending owner's licensing decision.
+Python 3.11 + Tk. Run python -m unittest -v and python desktop.py. Use build-requirements.txt for PyInstaller. See build_release.ps1 for packaging. benchmark_mmap.py requires an existing compatible llama.cpp executable and GGUF, uses a RAM guard and does not install them.
+## Limitations and rights
+Beta only. No model distribution, general arbitrary-code execution, code signing, payment, SLA or third-party hardware certification. Model output may hallucinate. Files stored locally without encryption. Publicly viewable source; copyright reserved, no open-source license granted pending owner's decision.

@@ -1,5 +1,6 @@
 """Acceptance criteria, deterministic evidence and bounded local workflows."""
 import ast, hashlib, json, re
+import arithmetic_verifier as arithmetic
 from pathlib import Path
 def context_for(job,stage,budget):
     # Always retain the mission and recent draft; do not silently truncate the goal.
@@ -7,6 +8,7 @@ def context_for(job,stage,budget):
     evidence=json.dumps(job.get('evidence',[]),ensure_ascii=False)
     excerpts=json.dumps([{'name':x['name'],'excerpt':x['text'][:700]} for x in job['inputs']],ensure_ascii=False)
     out='MISSION (user request):\n'+mission+'\n'
+    if job.get('arithmetic_spec'):out+='ARITHMETIC TEST SPEC (user supplied):\n'+json.dumps(job['arithmetic_spec'],ensure_ascii=False)+'\n'
     if job.get('criteria'):out+='ACCEPTANCE CRITERIA:\n'+'\n'.join(job['criteria'])+'\n'
     if len(out)>budget//2:raise ValueError('Mission and acceptance criteria too long for this context profile; select a larger profile.')
     left=budget-len(out)
@@ -37,6 +39,9 @@ def checks(job):
         supplied={x.replace(' ','') for x in re.findall(pattern,job['goal'].replace(chr(92)+'%','%'))}
         unexpected={x.replace(' ','') for x in re.findall(pattern,out.replace(chr(92)+'%','%'))}-supplied
         result.append({'check':'No unsupported numerical measurements','passed':not unexpected,'scope':'Heuristic for decimals/percentages absent from the request and no source files; not a fact checker','unexpected':sorted(unexpected)})
+    if job.get('arithmetic_spec'):
+        detail=arithmetic.check_output(out,job['arithmetic_spec'])
+        result.append({'check':'Arithmetic behavior tests','passed':detail['passed'],'scope':'Restricted arithmetic interpreter; no Python execution','details':detail})
     if job['steps'][-1].get('truncated'):
         result.append({'check':'Complete generation','passed':False,'scope':'Model reached token limit'})
     return result

@@ -2,9 +2,11 @@ import ast, re, ctypes, json, os, secrets, threading, time, uuid, urllib.request
 from pathlib import Path
 import evidence_tools as ev
 import workflow_quality as quality
-ROOT=Path(sys.executable).resolve().parent if getattr(sys,'frozen',False) else Path(__file__).resolve().parent
+import arithmetic_verifier as arithmetic
+ROOT=(Path(os.environ.get('LOCALAPPDATA',str(Path.home())))/'Einward'/'data') if getattr(sys,'frozen',False) else Path(__file__).resolve().parent
+ROOT.mkdir(parents=True,exist_ok=True)
 ASSETS=Path(getattr(sys,'_MEIPASS',ROOT))
-VERSION='0.4.1-beta'
+VERSION='0.5.0-beta'
 ART=ROOT/'deliveries'; ART.mkdir(exist_ok=True)
 DATA=ROOT/'missions'; DATA.mkdir(exist_ok=True)
 WORK=ROOT/'workspace'; WORK.mkdir(exist_ok=True)
@@ -110,11 +112,14 @@ def execute(job,gen=generate):
     finally:
         job['active']=None; job['finished']=time.time(); save(job)
         if job['status']=='completed': (DATA/(job['id']+'.md')).write_text(job['steps'][-1]['text'],encoding='utf-8')
-def make_job(team,goal,model,mode,files=None,criteria=None):
+def make_job(team,goal,model,mode,files=None,criteria=None,arithmetic_spec=None):
     if team not in TEAMS or mode not in MODES or not isinstance(goal,str) or not 1<=len(goal.strip())<=8000: raise ValueError('Invalid mission.')
     criteria=criteria or []
     if not isinstance(criteria,list) or len(criteria)>12 or any(not isinstance(c,str) or not 1<=len(c)<=120 for c in criteria):raise ValueError('Invalid acceptance criteria.')
-    job=dict(id=uuid.uuid4().hex,team=team,goal=goal.strip(),model=model,mode=mode,inputs=inputs(files or []),criteria=criteria,steps=[],status='queued',active=None,created=time.time())
+    if arithmetic_spec is not None:
+        if team!='developer':raise ValueError('Arithmetic tests require Developer.')
+        arithmetic_spec=arithmetic.parse_spec(json.dumps(arithmetic_spec))
+    job=dict(arithmetic_spec=arithmetic_spec,id=uuid.uuid4().hex,team=team,goal=goal.strip(),model=model,mode=mode,inputs=inputs(files or []),criteria=criteria,steps=[],status='queued',active=None,created=time.time())
     quality.context_for(job,0,{'eco':4300,'balanced':9500,'deep':18000}[mode])
     return job
 def recover_interrupted():

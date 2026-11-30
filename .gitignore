@@ -16,3 +16,7 @@ deliveries/
 /audit-*.json
 /patch_*.py
 /upgrade_v*.py
+
+/payload.zip
+/payload.json
+/benchmarks/
