@@ -3,17 +3,20 @@ The HTTP API is a private loopback inference transport, not a web UI."""
 import json,hashlib,time,subprocess,threading,urllib.request,urllib.error,socket,secrets,tempfile,os
 from pathlib import Path
 from memory_planner import inspect_gguf
+from win_job import Job
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self,*args,**kwargs):return None
 class LocalBackend:
     def __init__(self,exe,model,mem,ctx=2048,gpu_layers=0,cancel=lambda:False):
         self.exe=Path(exe).resolve();self.model=Path(model).resolve();self.mem=mem;self.ctx=ctx;self.gpu_layers=gpu_layers;self.cancel=cancel
         if self.exe.name.lower()!='llama-server.exe' or not self.exe.is_file():raise ValueError('Select a trusted llama-server.exe.')
         if not self.model.is_file():raise ValueError('Select a valid GGUF file.')
         if ctx not in (2048,4096,8192) or gpu_layers not in (0,99):raise ValueError('Invalid inference profile.')
-        self.p=None;self.key=secrets.token_urlsafe(32);self.port=None;self.reason=None;self.closed=threading.Event();self.monitor=None;self.log=None;self.logdir=None;self.samples=[]
+        self.p=None;self.key=secrets.token_urlsafe(32);self.port=None;self.reason=None;self.closed=threading.Event();self.monitor=None;self.log=None;self.logdir=None;self.samples=[];self.job_object=None
     def _request(self,path,body=None,timeout=5):
         req=urllib.request.Request(f'http://127.0.0.1:{self.port}'+path,data=None if body is None else json.dumps(body).encode(),headers={'Content-Type':'application/json','Authorization':'Bearer '+self.key})
         # Disable proxy use for loopback transport.
-        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req,timeout=timeout) as res:return json.load(res)
+        with urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect()).open(req,timeout=timeout) as res:return json.load(res)
     def _stop(self):
         if self.p is not None and self.p.poll() is None:
             try:self.p.terminate()
@@ -33,9 +36,12 @@ class LocalBackend:
         with socket.socket() as s:s.bind(('127.0.0.1',0));self.port=s.getsockname()[1]
         self.logdir=tempfile.TemporaryDirectory(prefix='einward-llama-')
         self.log=open(Path(self.logdir.name)/'runtime.log','wb')
-        args=[str(self.exe),'-m',str(self.model),'-lm','mmap','-ngl',str(self.gpu_layers),'-c',str(self.ctx),'-np','1','-t','4','--host','127.0.0.1','--port',str(self.port),'--api-key',self.key,'--no-warmup','--reasoning','off','--reasoning-budget','0']
+        keyfile=Path(self.logdir.name)/'key.txt';keyfile.write_text(self.key+'\n',encoding='ascii')
+        args=[str(self.exe),'-m',str(self.model),'-lm','mmap','-ngl',str(self.gpu_layers),'-c',str(self.ctx),'-np','1','-t','4','--host','127.0.0.1','--port',str(self.port),'--api-key-file',str(keyfile),'--no-warmup','--reasoning','off','--reasoning-budget','0']
         try:
+            self.job_object=Job()
             self.p=subprocess.Popen(args,stdin=subprocess.DEVNULL,stdout=self.log,stderr=self.log,cwd=self.exe.parent,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+            self.job_object.assign(self.p)
             self.monitor=threading.Thread(target=self._watch,daemon=True);self.monitor.start()
             deadline=time.monotonic()+100
             while time.monotonic()<deadline:
@@ -43,7 +49,7 @@ class LocalBackend:
                 try:
                     if self._request('/health',timeout=1).get('status')=='ok':
                         # Verify that the requested endpoint actually enforces our key.
-                        try:urllib.request.build_opener(urllib.request.ProxyHandler({})).open(f'http://127.0.0.1:{self.port}/v1/models',timeout=2).close()
+                        try:urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect()).open(f'http://127.0.0.1:{self.port}/v1/models',timeout=2).close()
                         except urllib.error.HTTPError as ex:
                             if ex.code not in (401,403):raise RuntimeError('Cannot verify local API authentication')
                         else:raise RuntimeError('Local API authentication not enforced')
@@ -68,6 +74,7 @@ class LocalBackend:
             try:self.p.wait(timeout=5)
             except subprocess.TimeoutExpired:self.p.kill();self.p.wait()
         if self.monitor:self.monitor.join(timeout=2)
+        if self.job_object:self.job_object.close();self.job_object=None
         if self.log:self.log.close();self.log=None
         if self.logdir:self.logdir.cleanup();self.logdir=None
     def __enter__(self):return self.start()

@@ -9,12 +9,14 @@ import memory_planner as planner
 import arithmetic_verifier as arithmetic
 import bounded_tools as tools
 from llama_backend import LocalBackend
+import docker_verifier as sandbox
+import gguf_directory as directory
 
 BG='#0B1020'; PANEL='#141D31'; EDGE='#293956'; TEXT='#F1F5F9'; MUTED='#ACBAD2'; BLUE='#78B7FF'; VIOLET='#B8A6FF'; TEAL='#2DD4BF'
 DESCRIPTIONS={'developer':'Software & code','research':'Science & evidence','business':'Strategy & operations','creator':'Content & marketing','auditor':'Quality & risk','data':'Data & automation','universal':'General missions'}
 class App:
     def __init__(self,root):
-        self.root=root; self.q=queue.Queue(); self.team='developer'; self.job=None; self.selected=None; self.models=[]; self.files=[]; self.running=False; self.refreshing=False; self.pulling=False; self.pull_cancel=False; self.arithmetic_spec=None; self.tool_plan=[]; self.planning=False; self.backend_config=None; self.mission_thread=None; self.buttons={}; self.history=[]
+        self.root=root; self.q=queue.Queue(); self.team='developer'; self.job=None; self.selected=None; self.models=[]; self.files=[]; self.running=False; self.refreshing=False; self.pulling=False; self.pull_cancel=False; self.arithmetic_spec=None; self.sandbox_spec=None; self.tool_plan=[]; self.planning=False; self.backend_config=None; self.mission_thread=None; self.buttons={}; self.history=[]
         root.title('Einward | Local Intelligence'); root.geometry('1180x850'); root.minsize(800,600); root.configure(bg=BG)
         root.option_add('*Font',('Segoe UI',10))
         style=ttk.Style(root); style.theme_use('clam')
@@ -43,7 +45,9 @@ class App:
         self.model=ttk.Combobox(fields,state='readonly');self.model.grid(row=1,column=0,sticky='ew')
         self.mode=ttk.Combobox(fields,state='readonly',values=['eco','balanced','deep']);self.mode.set('eco');self.mode.grid(row=1,column=1,sticky='ew',padx=(8,0))
         frow=tk.Frame(task,bg=PANEL);frow.pack(fill='x',pady=(8,0));self.btn(frow,'+ Arquivos de contexto',self.add_files).pack(side='left');self.btn(frow,'Limpar',self.clear_files).pack(side='left',padx=5);self.btn(frow,'Testes de código',self.set_tests).pack(side='left',padx=5)
-        self.btn(task,'Ferramentas autorizadas',self.set_tools).pack(anchor='w',pady=(4,0))
+        toolrow=tk.Frame(task,bg=PANEL);toolrow.pack(fill='x',pady=(4,0))
+        self.btn(toolrow,'Ferramentas autorizadas',self.set_tools).pack(side='left')
+        self.btn(toolrow,'Sandbox Python',self.set_sandbox).pack(side='left',padx=5)
         self.filelabel=self.label(task,'Nenhum arquivo selecionado',MUTED,9,PANEL);self.filelabel.pack(anchor='w',pady=(5,0))
         self.runbtn=self.btn(task,'INICIAR MISSÃO  →',self.start,BLUE,'#101728');self.runbtn.pack(fill='x',pady=(10,0));self.runbtn.configure(state='disabled')
         hw=self.panel(right,'Motor local')
@@ -127,6 +131,18 @@ class App:
         propose_btn=self.btn(win,'Sugerir com IA',propose);propose_btn.pack(side='left',padx=10,pady=10)
         self.btn(win,'Autorizar plano',save_tools,BLUE,BG).pack(side='left',padx=14,pady=10)
         self.btn(win,'Remover plano',lambda:(setattr(self,'tool_plan',[]),win.destroy())).pack(side='left',pady=10)
+    def set_sandbox(self):
+        if self.running or self.team!='developer':messagebox.showinfo('Einward','Selecione Developer.');return
+        win=tk.Toplevel(self.root);win.title('Sandbox Python');win.geometry('660x420');win.configure(bg=BG)
+        self.label(win,'Testes em contêiner isolado',TEXT,16).pack(anchor='w',padx=14,pady=10)
+        self.label(win,'Docker Desktop Linux + imagem Python fixa. Sem rede ou volumes do host.',MUTED,10).pack(anchor='w',padx=14)
+        box=tk.Text(win,bg=PANEL,fg=TEXT,insertbackground=TEXT,wrap='word');box.pack(fill='both',expand=True,padx=14,pady=10)
+        box.insert('1.0',json.dumps(self.sandbox_spec or {'function':'reverse','cases':[{'args':['abc'],'expected':'cba'},{'args':[[]],'expected':[]}]},indent=2))
+        def save():
+            try:self.sandbox_spec=sandbox.parse_spec(box.get('1.0','end'));win.destroy()
+            except Exception as ex:messagebox.showwarning('Sandbox',str(ex),parent=win)
+        self.btn(win,'Salvar testes',save,BLUE,BG).pack(side='left',padx=14,pady=10)
+        self.btn(win,'Remover testes',lambda:(setattr(self,'sandbox_spec',None),win.destroy())).pack(side='left',pady=10)
     def set_tests(self):
         if self.running or self.team!='developer':
             messagebox.showinfo('Einward','Selecione Developer e aguarde o fim da missão.');return
@@ -148,13 +164,17 @@ class App:
             name=self.model.get();mode=self.mode.get();goal=self.goal.get('1.0','end').strip()
             if self.backend_config:name=Path(self.backend_config[1]).name
             else:core.allowed_model(name,self.models,mode)
-            self.job=core.make_job(self.team,goal,name,mode,list(self.files),[x.strip() for x in self.criteria.get().split(';') if x.strip()],self.arithmetic_spec if self.team=='developer' else None,self.tool_plan)
+            self.job=core.make_job(self.team,goal,name,mode,list(self.files),[x.strip() for x in self.criteria.get().split(';') if x.strip()],self.arithmetic_spec if self.team=='developer' else None,self.tool_plan,self.sandbox_spec if self.team=='developer' else None)
         except Exception as ex:messagebox.showwarning('Einward',str(ex));return
         config=self.backend_config;job=self.job;job['backend']='llama.cpp' if config else 'ollama'
         if job.get('tool_plan'):
             preview=json.dumps([dict(t,filename=job['inputs'][t['source']]['name']) for t in job['tool_plan']],ensure_ascii=False,indent=2)
             if not messagebox.askyesno('Autorizar nesta missão','Executar as seguintes operações locais?\n\n'+preview):self.job=None;return
         job['tool_approval']={'confirmed':bool(job.get('tool_plan')),'timestamp':time.time()}
+        if job.get('sandbox_spec'):
+            if config:messagebox.showwarning('Sandbox','Nesta beta use Ollama para testes Docker; evite concorrência de memória com GGUF.');return
+            if not messagebox.askyesno('Execução isolada','Autorizar execução do Python gerado em um contêiner local sem rede e sem volumes? O isolamento não é garantia absoluta.'):return
+            job['sandbox_approved']=True
         self.running=True;self.selected=self.job;self.runbtn.configure(state='disabled');self.cancelbtn.configure(state='normal');self.status.configure(text='Iniciando…')
         def worker():
             try:
@@ -231,7 +251,9 @@ class App:
         if not f:return
         try:
             m=core.memory();r=planner.inspect_gguf(f,m['free_gib'],m['total_gib'],core.MODES[self.mode.get()][0])
-            messagebox.showinfo('Pré-análise GGUF',f"{r['name']}\nPesos: {r['weights_gib']} GiB\nOrçamento conservador: {r['available_gib']} GiB\n"+('Elegível para avaliação controlada.' if r['eligible'] else 'Bloqueado por orçamento de memória.')+'\nNão é uma garantia de inferência.')
+            detail=directory.inspect(f)
+            extra=('\nEspecialistas: '+str(detail['routed_expert_count'])+' / ativos: '+str(detail['active_experts'])+'\nPesos roteados: '+str(detail['expert_tensor_span_gib'])+' GiB') if detail['routed_expert_count'] else ''
+            messagebox.showinfo('Pré-análise GGUF',f"{r['name']}\nPesos: {r['weights_gib']} GiB\nOrçamento conservador: {r['available_gib']} GiB\n"+('Elegível para avaliação controlada.' if r['eligible'] else 'Bloqueado por orçamento de memória.')+'\nNão é uma garantia de inferência.'+extra)
         except Exception as ex:messagebox.showwarning('GGUF',str(ex))
     def manage_models(self):
         if self.running or self.pulling or self.planning:return

@@ -4,10 +4,11 @@ import evidence_tools as ev
 import workflow_quality as quality
 import arithmetic_verifier as arithmetic
 import bounded_tools as tools
+import docker_verifier as sandbox
 ROOT=(Path(os.environ.get('LOCALAPPDATA',str(Path.home())))/'Einward'/'data') if getattr(sys,'frozen',False) else Path(__file__).resolve().parent
 ROOT.mkdir(parents=True,exist_ok=True)
 ASSETS=Path(getattr(sys,'_MEIPASS',ROOT))
-VERSION='0.7.0-beta'
+VERSION='0.8.0-beta'
 ART=ROOT/'deliveries'; ART.mkdir(exist_ok=True)
 DATA=ROOT/'missions'; DATA.mkdir(exist_ok=True)
 WORK=ROOT/'workspace'; WORK.mkdir(exist_ok=True)
@@ -107,6 +108,17 @@ def execute(job,gen=generate):
                 job['status']='cancelled';return
             job['verification']=ev.validate(job)
             job['verification']['checks']+=quality.checks(job)
+            if job.get('sandbox_spec'):
+                job['active']='Isolated Python tests';save(job)
+                if not job.get('sandbox_approved'):
+                    detail={'passed':False,'error':'Explicit execution approval missing','cases':[]}
+                elif memory()['free_gib']<2.5:
+                    detail={'passed':False,'error':'Insufficient RAM for isolated execution','cases':[]}
+                else:
+                    detail=sandbox.verify(job['steps'][-1]['text'],job['sandbox_spec'],lambda:job.get('cancel',False))
+                job['verification']['note']='Model review is not independent proof. Optional Docker tests execute generated Python only within a restricted container; test results are not a security guarantee.'
+                job['verification']['checks'].append({'check':'Isolated Python tests','passed':detail['passed'],'scope':'Docker container; finite user-supplied cases only','details':detail})
+                if job.get('cancel'):job['status']='cancelled';return
             job['verification']['quality']='needs_revision' if any(not c['passed'] and c.get('category')!='input_finding' for c in job['verification']['checks']) else 'requires_human_review'
             job['artifacts']=ev.deliver(ART,job)
             for tool in job['tool_results']:
@@ -120,16 +132,19 @@ def execute(job,gen=generate):
     finally:
         job['active']=None; job['finished']=time.time(); save(job)
         if job['status']=='completed': (DATA/(job['id']+'.md')).write_text(job['steps'][-1]['text'],encoding='utf-8')
-def make_job(team,goal,model,mode,files=None,criteria=None,arithmetic_spec=None,tool_plan=None):
+def make_job(team,goal,model,mode,files=None,criteria=None,arithmetic_spec=None,tool_plan=None,sandbox_spec=None):
     if team not in TEAMS or mode not in MODES or not isinstance(goal,str) or not 1<=len(goal.strip())<=8000: raise ValueError('Invalid mission.')
     criteria=criteria or []
     if not isinstance(criteria,list) or len(criteria)>12 or any(not isinstance(c,str) or not 1<=len(c)<=120 for c in criteria):raise ValueError('Invalid acceptance criteria.')
     if arithmetic_spec is not None:
         if team!='developer':raise ValueError('Arithmetic tests require Developer.')
         arithmetic_spec=arithmetic.parse_spec(json.dumps(arithmetic_spec))
+    if sandbox_spec is not None:
+        if team!='developer':raise ValueError('Sandbox tests require Developer.')
+        sandbox_spec=sandbox.parse_spec(json.dumps(sandbox_spec))
     attached=inputs(files or [])
     tool_plan=tools.validate_sources(tools.parse_plan(json.dumps(tool_plan or [])),attached)
-    job=dict(tool_plan=tool_plan,arithmetic_spec=arithmetic_spec,id=uuid.uuid4().hex,team=team,goal=goal.strip(),model=model,mode=mode,inputs=attached,criteria=criteria,steps=[],status='queued',active=None,created=time.time())
+    job=dict(sandbox_spec=sandbox_spec,tool_plan=tool_plan,arithmetic_spec=arithmetic_spec,id=uuid.uuid4().hex,team=team,goal=goal.strip(),model=model,mode=mode,inputs=attached,criteria=criteria,steps=[],status='queued',active=None,created=time.time())
     quality.context_for(job,0,{'eco':4300,'balanced':9500,'deep':18000}[mode])
     return job
 def recover_interrupted():

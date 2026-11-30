@@ -9,6 +9,7 @@ def context_for(job,stage,budget):
     excerpts=json.dumps([{'name':x['name'],'excerpt':x['text'][:700]} for x in job['inputs']],ensure_ascii=False)
     out='MISSION (user request):\n'+mission+'\n'
     if job.get('arithmetic_spec'):out+='ARITHMETIC TEST SPEC (user supplied):\n'+json.dumps(job['arithmetic_spec'],ensure_ascii=False)+'\n'
+    if job.get('sandbox_spec'):out+='ISOLATED TEST FUNCTION (expected values withheld from model): '+job['sandbox_spec']['function']+'\n'
     if job.get('criteria'):out+='ACCEPTANCE CRITERIA:\n'+'\n'.join(job['criteria'])+'\n'
     if len(out)>budget//2:raise ValueError('Mission and acceptance criteria too long for this context profile; select a larger profile.')
     left=budget-len(out)
