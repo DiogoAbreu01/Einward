@@ -9,10 +9,12 @@ from team_memory import Memory
 import role_router as router
 import output_contract as contract
 from activation import Activation
+import private_storage as vault
+import local_http
 ROOT=(Path(os.environ.get('LOCALAPPDATA',str(Path.home())))/'Einward'/'data') if getattr(sys,'frozen',False) else Path(__file__).resolve().parent
 ROOT.mkdir(parents=True,exist_ok=True)
 ASSETS=Path(getattr(sys,'_MEIPASS',ROOT))
-VERSION='0.15.0-beta'
+VERSION='0.16.0-beta'
 ART=ROOT/'deliveries'; ART.mkdir(exist_ok=True)
 DATA=ROOT/'missions'; DATA.mkdir(exist_ok=True)
 WORK=ROOT/'workspace'; WORK.mkdir(exist_ok=True)
@@ -28,7 +30,7 @@ MODES={'eco':(2048,384),'balanced':(4096,640),'deep':(8192,1024)}
 TOKEN=secrets.token_urlsafe(32)
 LOCK=threading.Lock(); JOBS={}
 def atomic(path,obj):
-    tmp=path.with_suffix('.tmp'); tmp.write_text(json.dumps(obj,ensure_ascii=False,indent=2),encoding='utf-8'); tmp.replace(path)
+    vault.json_write(path,obj)
 def memory():
     class M(ctypes.Structure):
         _fields_=[('length',ctypes.c_ulong),('load',ctypes.c_ulong)]+[(x,ctypes.c_ulonglong) for x in ('total','free','page','freepage','virtual','freevirtual','extended')]
@@ -37,8 +39,7 @@ def memory():
         return {'total_gib':round(m.total/2**30,2),'free_gib':round(m.free/2**30,2),'commit_available_gib':round(m.freepage/2**30,2)}
     return {'total_gib':0,'free_gib':0}
 def ollama(path,body=None,timeout=8):
-    req=urllib.request.Request('http://127.0.0.1:11434/api/'+path,data=None if body is None else json.dumps(body).encode(),headers={'Content-Type':'application/json'})
-    with urllib.request.urlopen(req,timeout=timeout) as r: return json.load(r)
+    return local_http.json_local(path,body,timeout)
 def models():
     return [{'name':m['name'],'bytes':m.get('size',0)} for m in ollama('tags').get('models',[]) if 'cloud' not in m['name'].lower() and not m.get('remote_host')]
 def hardware():
@@ -70,9 +71,9 @@ def inputs(names):
     if not isinstance(names,list) or len(names)>5: raise ValueError('Maximum five workspace files.')
     for name in names:
         if not isinstance(name,str) or Path(name).name!=name: raise ValueError('Invalid file.')
-        p=(WORK/name).resolve()
-        if p.parent!=WORK.resolve() or p.suffix.lower() not in ('.txt','.md','.csv','.json','.py','.js','.html') or p.stat().st_size>65536: raise ValueError('Unsupported workspace file.')
-        b=p.read_bytes(); result.append({'name':name,'sha256':hashlib.sha256(b).hexdigest(),'text':b.decode('utf-8',errors='replace'),'truncated':False})
+        p=vault.leaf(WORK,name)
+        if p.parent!=WORK.resolve() or p.suffix.lower() not in ('.txt','.md','.csv','.json','.py','.js','.html'): raise ValueError('Unsupported workspace file.')
+        b=vault.read(p,65536); result.append({'name':name,'sha256':hashlib.sha256(b).hexdigest(),'text':b.decode('utf-8',errors='replace'),'truncated':False})
     return result
 def verify_delivery(job):
     steps=job['steps']; out=steps[-1]['text'] if steps else ''
@@ -85,7 +86,7 @@ def verify_delivery(job):
             except SyntaxError: ok=False
             checks.append({'check':f'Python syntax block {i+1}','passed':ok,'scope':'Syntax only; not executed'})
     return {'checks':checks,'quality':'requires_human_review','note':'Agent review is not independent proof. No generated code was executed; no external evidence was verified.'}
-def save(job): atomic(DATA/(job['id']+'.json'),job)
+def save(job): atomic(vault.job_file(DATA,job['id'],'.json'),job)
 def generate_final(gen,model,role,instruction,context,mode,job):
     if job.get('arithmetic_spec'):
         result=gen(model,role,instruction+' Return exactly one fenced Python block.',context,mode)
@@ -106,7 +107,7 @@ def generate_final(gen,model,role,instruction,context,mode,job):
             return contract.unwrap_text(gen(model,role,prompt,job['goal']+'\n'+context,mode,output_schema=contract.text_envelope_schema()))
     return gen(model,role,instruction,context,mode)
 def execute(job,gen=generate):
-    team=TEAMS[job['team']]
+    vault.job_id(job['id']);team=TEAMS[job['team']]
     stages=[(team[2],'Write a short plan only. Respect user criteria. Maximum 80 words.'),(team[3],'Produce the actual requested artifact now. Do not repeat the plan. Use the computed facts verbatim. If asked for code, provide fenced code.'),(team[4],'Review only the draft. Give concise specific fixes, or say no changes needed. Computed facts are authoritative. Do not invent requirements.'),('Delivery editor','Output ONLY the final requested artifact, no plan or audit transcript. Follow required format and literal criteria. Computed facts are authoritative; if no measurements are supplied do not invent any numerical results or label invented values as computed. Never claim tests were run.')]
     try:
         Activation(ROOT).require([job['team']])
@@ -159,22 +160,18 @@ def execute(job,gen=generate):
                 try:obj=contract.parse_output(job['steps'][-1]['text'])
                 except (ValueError,RecursionError):obj=None
                 if obj is not None and all(c['passed'] for c in contract.checks(job['steps'][-1]['text'],job['output_contract'])):
-                    path=ART/job['id']/'delivery.json';path.write_text(json.dumps(obj,ensure_ascii=False,indent=2,allow_nan=False),encoding='utf-8')
-                    job['artifacts'].append({'name':path.name,'bytes':path.stat().st_size,'sha256':hashlib.sha256(path.read_bytes()).hexdigest()})
+                    job['artifacts'].append(vault.artifact(vault.job_dir(ART,job['id']),'delivery.json',json.dumps(obj,ensure_ascii=False,indent=2,allow_nan=False)))
             if job.get('finance_evidence'):
-                path=ART/job['id']/'financial-evidence.json';path.write_text(json.dumps(job['finance_evidence'],ensure_ascii=False,indent=2),encoding='utf-8')
-                job['artifacts'].append({'name':path.name,'bytes':path.stat().st_size,'sha256':hashlib.sha256(path.read_bytes()).hexdigest()})
+                job['artifacts'].append(vault.artifact(vault.job_dir(ART,job['id']),'financial-evidence.json',json.dumps(job['finance_evidence'],ensure_ascii=False,indent=2)))
             for tool in job['tool_results']:
-                artifact=ART/job['id']/tool['name'];artifact.write_text(tool['content'],encoding='utf-8')
-                job['artifacts'].append({'name':artifact.name,'bytes':artifact.stat().st_size,'sha256':hashlib.sha256(artifact.read_bytes()).hexdigest()})
+                job['artifacts'].append(vault.artifact(vault.job_dir(ART,job['id']),tool['name'],tool['content']))
             if job['evidence']:
-                report=ART/job['id']/'computed-evidence.md'; report.write_text(quality.evidence_report(job['evidence']),encoding='utf-8')
-                job['artifacts'].append({'name':report.name,'bytes':report.stat().st_size,'sha256':hashlib.sha256(report.read_bytes()).hexdigest()})
+                job['artifacts'].append(vault.artifact(vault.job_dir(ART,job['id']),'computed-evidence.md',quality.evidence_report(job['evidence'])))
             job['status']='completed'
     except Exception as e: job['status']='cancelled' if job.get('cancel') else 'failed'; job['error']=str(e)
     finally:
         job['active']=None; job['finished']=time.time(); save(job)
-        if job['status']=='completed': (DATA/(job['id']+'.md')).write_text(job['steps'][-1]['text'],encoding='utf-8')
+        if job['status']=='completed': vault.text(vault.job_file(DATA,job['id'],'.md'),job['steps'][-1]['text'])
 def make_job(team,goal,model,mode,files=None,criteria=None,arithmetic_spec=None,tool_plan=None,sandbox_spec=None,memory_ids=None,role_models=None,output_contract=None):
     if team not in TEAMS or mode not in MODES or not isinstance(goal,str) or not 1<=len(goal.strip())<=8000: raise ValueError('Invalid mission.')
     criteria=criteria or []
@@ -195,7 +192,7 @@ def make_job(team,goal,model,mode,files=None,criteria=None,arithmetic_spec=None,
 def recover_interrupted():
     for p in DATA.glob('*.json'):
         try:
-            job=json.loads(p.read_text(encoding='utf-8'))
+            job=vault.load_job(p)
             if job.get('status') in ('queued','running'):
                 job['status']='interrupted';job['active']=None;job['error']='Previous session ended before completion.';save(job)
-        except (OSError,ValueError,KeyError):pass
+        except (OSError,ValueError,KeyError,RecursionError,TypeError):pass

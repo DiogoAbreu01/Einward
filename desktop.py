@@ -82,7 +82,7 @@ class App:
         self.output=tk.Text(outframe,bg=BG,fg=TEXT,wrap='word',relief='flat',padx=10,pady=10,height=9,state='disabled');self.output.pack(side='left',fill='both',expand=True)
         scroll=ttk.Scrollbar(outframe,command=self.output.yview);scroll.pack(side='right',fill='y');self.output.configure(yscrollcommand=scroll.set)
         actions=tk.Frame(flow,bg=PANEL);actions.pack(fill='x',pady=(6,0))
-        self.btn(actions,'Histórico',self.open_history).pack(side='left');self.btn(actions,'Entregas',self.open_deliveries).pack(side='left',padx=5);self.cancelbtn=self.btn(actions,'Cancelar',self.cancel);self.cancelbtn.pack(side='right');self.cancelbtn.configure(state='disabled')
+        self.btn(actions,'Histórico',self.open_history).pack(side='left');self.btn(actions,'Exportar',self.open_deliveries).pack(side='left',padx=5);self.btn(actions,'Privacidade',self.protect_old_data).pack(side='left',padx=5);self.cancelbtn=self.btn(actions,'Cancelar',self.cancel);self.cancelbtn.pack(side='right');self.cancelbtn.configure(state='disabled')
         self.choose('developer');self.refresh();root.after(250,self.tick);root.protocol('WM_DELETE_WINDOW',self.close)
         if not self.onboarding.exists():root.after(900,self.welcome)
     def license_window(self):
@@ -128,7 +128,7 @@ class App:
         m=core.hardware();self.label(win,f"RAM: {m['total_gib']} GiB | Livre: {m['free_gib']} GiB | Perfil: {m['profile']}",TEAL,11).pack(anchor='w',padx=20,pady=12)
         for line in ['1. Instale e inicie o Ollama oficial.','2. Escolha um modelo local que caiba na memória.','3. Selecione a equipe e descreva a missão.']:
             self.label(win,line,TEXT,12).pack(anchor='w',padx=20,pady=5)
-        self.label(win,'Inferência local; downloads e consulta de versões usam internet.\nArquivos e memória ficam no PC, sem criptografia.\nResultados da IA exigem revisão humana. O 35B não está validado.',MUTED,10).pack(anchor='w',padx=20,pady=14)
+        self.label(win,'Inferência local; downloads e consulta de versões usam internet.\nNovos dados privados protegidos por DPAPI no app Windows.\nMigre dados antigos no botão Privacidade; exportações são abertas.\nResultados da IA exigem revisão humana. O 35B não está validado.',MUTED,10).pack(anchor='w',padx=20,pady=14)
         bar=tk.Frame(win,bg=BG);bar.pack(fill='x',padx=20,pady=10)
         def finish(example=False):
             core.atomic(self.onboarding,{'seen':True,'version':core.VERSION})
@@ -173,9 +173,12 @@ class App:
             try:
                 p=Path(raw)
                 if len(self.files)>=5:break
+                if str(p).startswith(('\\\\','//')):raise ValueError('Copie o arquivo de rede para uma pasta local antes de importar.')
                 if p.suffix.lower() not in ('.txt','.md','.csv','.json','.py','.js','.html') or p.stat().st_size>65536:raise ValueError('Arquivo incompatível ou acima de 64 KiB.')
                 dest=core.WORK/(p.stem+'-'+core.uuid.uuid4().hex[:8]+p.suffix)
-                shutil.copyfile(p,dest);self.files.append(dest.name)
+                with p.open('rb') as source:raw=source.read(65537)
+                if len(raw)>65536:raise ValueError('Arquivo acima de 64 KiB.')
+                core.vault.write(dest,raw);self.files.append(dest.name)
             except Exception as ex:messagebox.showwarning('Arquivo',str(ex))
         self.filelabel.configure(text=' • '.join(self.files)[:120] or 'Nenhum arquivo selecionado')
     def set_tools(self):
@@ -500,7 +503,7 @@ class App:
         win=tk.Toplevel(self.root);win.title('Einward | Histórico');win.configure(bg=BG);win.geometry('680x420')
         rows=[]
         for p in sorted(core.DATA.glob('*.json'),key=lambda x:x.stat().st_mtime,reverse=True)[:100]:
-            try:rows.append(json.loads(p.read_text(encoding='utf-8')))
+            try:rows.append(core.vault.load_job(p))
             except Exception:pass
         lb=tk.Listbox(win,bg=PANEL,fg=TEXT,selectbackground=EDGE,relief='flat');lb.pack(fill='both',expand=True,padx=15,pady=15)
         for j in rows:lb.insert('end',j['status']+' · '+j['team']+' · '+j['goal'][:85])
@@ -508,8 +511,35 @@ class App:
             if lb.curselection():self.selected=rows[lb.curselection()[0]];self.sig=None;self.render(self.selected);win.destroy()
         self.btn(win,'Abrir missão',pick).pack(pady=8);lb.bind('<Double-1>',lambda e:pick())
     def open_deliveries(self):
-        import os
-        os.startfile(str(core.ART))
+        if self.running or self.planning:return
+        job=self.selected or self.job
+        if not job or not job.get('artifacts'):messagebox.showinfo('Entregas','Abra uma missão concluída no histórico para exportar.');return
+        if not messagebox.askyesno('Exportar arquivos','Os arquivos exportados estarão SEM criptografia. Código e HTML gerados podem conter conteúdo inseguro. Revise antes de executar ou abrir. Continuar?'):return
+        dest=filedialog.askdirectory(title='Escolher pasta de exportação')
+        if not dest:return
+        try:
+            base=Path(dest).resolve()
+            if base==core.ROOT.resolve() or core.ROOT.resolve() in base.parents:raise ValueError('Escolha uma pasta externa aos dados privados.')
+            source=core.vault.leaf(core.ART,core.vault.job_id(job['id']))
+            files=[]
+            for item in job['artifacts']:
+                name=item['name'];data=core.vault.read(core.vault.leaf(source,name))
+                if core.hashlib.sha256(data).hexdigest()!=item['sha256']:raise ValueError('Integridade da entrega inválida.')
+                files.append((name,data))
+            target=core.vault.leaf(base,'Einward-'+job['id']);target.mkdir(exist_ok=False)
+            for name,data in files:
+                with core.vault.leaf(target,name).open('xb') as f:f.write(data)
+            messagebox.showinfo('Entregas','Exportação concluída em '+str(target))
+        except Exception as ex:messagebox.showwarning('Exportação',str(ex))
+    def protect_old_data(self):
+        if self.running or self.planning or self.pulling:return
+        if not core.vault.ENABLED:messagebox.showinfo('Privacidade','Use o aplicativo Windows empacotado para criptografia.');return
+        if not messagebox.askyesno('Proteger histórico anterior','Criptografar arquivos antigos e notas com DPAPI da sua conta Windows? Guarde cópia segura antes de migrar. Exportações e backups externos não serão alterados.'):return
+        try:
+            n,fail=core.vault.migrate_tree(core.ROOT)
+            notes=Memory(core.ROOT/'team-memory.sqlite3').migrate()
+            messagebox.showinfo('Privacidade',f'Arquivos protegidos: {n}. Notas: {notes}. Itens não migrados: {fail}. Cópias antigas, backups e espaço livre do disco podem conter dados anteriores.')
+        except Exception as ex:messagebox.showwarning('Privacidade',str(ex))
     def close(self):
         if self.running or self.pulling or self.planning:
             messagebox.showinfo('Einward','Cancele a missão e aguarde a etapa atual terminar antes de fechar.');return

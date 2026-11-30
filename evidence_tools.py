@@ -1,5 +1,6 @@
 import ast,csv,hashlib,io,json,re,statistics,math
 from pathlib import Path
+import private_storage as vault
 MAX_SOURCE=65536
 def evidence(items):
     facts=[]
@@ -37,10 +38,10 @@ def evidence(items):
         facts.append(f)
     return facts
 def deliver(root,job):
-    dest=root/job['id'];dest.mkdir(exist_ok=True)
+    dest=vault.job_dir(root,job['id'])
     out=job['steps'][-1]['text']; files=[]
     def put(name,text):
-        p=dest/name;p.write_text(text,encoding='utf-8');files.append({'name':name,'bytes':p.stat().st_size,'sha256':hashlib.sha256(p.read_bytes()).hexdigest()})
+        files.append(vault.artifact(dest,name,text))
     put('delivery.md',out)
     fence=chr(96)*3
     extensions={'python':'py','py':'py','javascript':'js','js':'js','json':'json','csv':'csv','html':'html','sql':'sql','text':'txt','markdown':'md'}

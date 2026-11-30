@@ -25,7 +25,7 @@ if(typeof document!=='undefined'){
   const tabs=new Map(),checks=new Map();
   function show(id){const p=PRODUCTS.find(x=>x.id===id);if(!p)return;for(const [key,b] of tabs)b.setAttribute('aria-pressed',String(key===id));$('demo-name').textContent=p.name;$('demo-goal').textContent=p.goal;$('demo-note').textContent=p.note;$('demo-output').textContent=p.output;}
   for(const p of [...PRODUCTS,BUNDLE]){
-    const card=el('article',undefined,'product');card.style.setProperty('--accent',p.color);const glyph=el('span',p.glyph,'glyph');glyph.setAttribute('aria-hidden','true');card.append(glyph,el('h3',p.name),el('p',p.desc));
+    const card=el('article',undefined,'product');card.classList.add('accent-'+p.id);const glyph=el('span',p.glyph,'glyph');glyph.setAttribute('aria-hidden','true');card.append(glyph,el('h3',p.name),el('p',p.desc));
     const link=el('a',p.id==='all'?'Explorar equipes':'Ver exemplo','button');link.href='#demonstracao';link.addEventListener('click',()=>show(p.id==='all'?'developer':p.id));card.append(link);$('products').append(card);
     if(p.id!=='all'){const tab=el('button',p.name,'button');tab.type='button';tab.addEventListener('click',()=>show(p.id));tabs.set(p.id,tab);$('demo-tabs').append(tab);}
     const label=el('label');const input=el('input');input.type='checkbox';input.value=p.id;label.append(input,document.createTextNode(p.name));checks.set(p.id,input);$('cart-options').append(label);

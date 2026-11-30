@@ -16,7 +16,9 @@ class LocalBackend:
     def _request(self,path,body=None,timeout=5):
         req=urllib.request.Request(f'http://127.0.0.1:{self.port}'+path,data=None if body is None else json.dumps(body).encode(),headers={'Content-Type':'application/json','Authorization':'Bearer '+self.key})
         # Disable proxy use for loopback transport.
-        with urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect()).open(req,timeout=timeout) as res:return json.load(res)
+        with urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect()).open(req,timeout=timeout) as res:raw=res.read(4*1024*1024+1)
+        if len(raw)>4*1024*1024:raise ValueError('Local response exceeds limit')
+        return json.loads(raw)
     def _stop(self):
         if self.p is not None and self.p.poll() is None:
             try:self.p.terminate()
@@ -35,12 +37,12 @@ class LocalBackend:
         if self.cancel():raise RuntimeError('Cancelled')
         with socket.socket() as s:s.bind(('127.0.0.1',0));self.port=s.getsockname()[1]
         self.logdir=tempfile.TemporaryDirectory(prefix='einward-llama-')
-        self.log=open(Path(self.logdir.name)/'runtime.log','wb')
+        self.log=None # Do not persist runtime prompt logs.
         keyfile=Path(self.logdir.name)/'key.txt';keyfile.write_text(self.key+'\n',encoding='ascii')
         args=[str(self.exe),'-m',str(self.model),'-lm','mmap','-ngl',str(self.gpu_layers),'-c',str(self.ctx),'-np','1','-t','4','--host','127.0.0.1','--port',str(self.port),'--api-key-file',str(keyfile),'--no-warmup','--reasoning','off','--reasoning-budget','0']
         try:
             self.job_object=Job()
-            self.p=subprocess.Popen(args,stdin=subprocess.DEVNULL,stdout=self.log,stderr=self.log,cwd=self.exe.parent,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+            self.p=subprocess.Popen(args,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,cwd=self.exe.parent,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
             self.job_object.assign(self.p)
             self.monitor=threading.Thread(target=self._watch,daemon=True);self.monitor.start()
             deadline=time.monotonic()+100

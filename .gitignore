@@ -30,3 +30,5 @@ deliveries/
 *.pem
 *.key
 /licenses/
+
+/.einward-*.tmp

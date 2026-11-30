@@ -1,5 +1,6 @@
 """Local model resource manager. No remote inference or OS swap changes."""
 import json,urllib.request,shutil,os
+import local_http
 CATALOG={
 'qwen3:1.7b':(1.5,8,'Nano'),
 'qwen3.5:2b-q4_K_M':(2.0,8,'Lite'),
@@ -18,9 +19,11 @@ def pull(name,notify,cancel=lambda:False):
         if parent==path:break
         path=parent
     if shutil.disk_usage(path).free < (CATALOG[name][0]+2)*2**30:raise RuntimeError('Espaço insuficiente para download.')
-    req=urllib.request.Request('http://127.0.0.1:11434/api/pull',data=json.dumps({'model':name,'stream':True}).encode(),headers={'Content-Type':'application/json'})
-    with urllib.request.urlopen(req,timeout=120) as res:
-        for line in res:
+    with local_http.open_local('pull',{'model':name,'stream':True},timeout=120) as res:
+        while True:
+            line=res.readline(65537)
+            if not line:break
+            if len(line)>65536:raise ValueError('Model status exceeds limit')
             if cancel():return False
             x=json.loads(line)
             if x.get('error'):raise RuntimeError(x['error'])

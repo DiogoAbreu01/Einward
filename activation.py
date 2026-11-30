@@ -4,6 +4,7 @@ from pathlib import Path
 import offline_license as lic
 # Set only in a separately reviewed commercial build. Never load a user-supplied trust anchor.
 ISSUER_PUBLIC_KEY=None
+BUILD_CHANNEL="beta"
 def read_bounded(path):
     with Path(path).open('rb') as f:raw=f.read(8193)
     if len(raw)>8192:raise ValueError('License file exceeds limit.')
@@ -11,6 +12,7 @@ def read_bounded(path):
 class Activation:
     def __init__(self,root,public_key=ISSUER_PUBLIC_KEY):
         self.path=Path(root)/'activation.json';self.key=public_key
+        if BUILD_CHANNEL!='beta' and self.key is None:raise RuntimeError('Commercial build requires trusted issuer')
     def status(self):
         if self.key is None:return {'mode':'beta','teams':sorted(lic.TEAMS),'expires':None}
         if not self.path.exists():return {'mode':'inactive','teams':[],'expires':None}

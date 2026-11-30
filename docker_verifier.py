@@ -1,7 +1,7 @@
 """Opt-in Docker tests for generated Python, limited to official pinned image.
 No host mounts, no network, non-root, constrained resources. Not a proof against
 container escapes or malicious code that intentionally forges results."""
-import json,re,subprocess,tempfile,time,uuid,os,math,shutil
+import json,re,subprocess,tempfile,time,uuid,os,math,shutil,threading
 from pathlib import Path
 IMAGE='python@sha256:7fbad8e4652eae0186429a6f26cf5b23e27e8c6fd7ac4d0cfd7a6988cdeea1e1'
 HOST='npipe:////./pipe/dockerDesktopLinuxEngine'
@@ -52,32 +52,50 @@ def read_prefix(path,n):
 def run_case(args,code,fn,case,cancel=lambda:False,seconds=12):
     name='einward-test-'+uuid.uuid4().hex
     cf=getattr(subprocess,'CREATE_NO_WINDOW',0)
-    p=None;reason=None
-    with tempfile.TemporaryDirectory(prefix='einward-sandbox-') as td:
-        root=Path(td);inp=root/'in';out=root/'out';err=root/'err'
-        inp.write_text(json.dumps({'code':code,'function':fn,'args':case['args']},ensure_ascii=True),encoding='utf-8')
-        with inp.open('rb') as i,out.open('wb') as o,err.open('wb') as er:
-            try:
-                p=subprocess.Popen(args+flags(name),stdin=i,stdout=o,stderr=er,env=env(),creationflags=cf)
-                start=time.monotonic()
-                while p.poll() is None:
-                    if cancel() or time.monotonic()-start>seconds or out.stat().st_size+err.stat().st_size>LIMIT:
-                        reason='cancelled' if cancel() else 'time/output limit';break
-                    time.sleep(.05)
-            finally:
-                if p is not None:
-                    if p.poll() is None:p.terminate()
-                    try:p.wait(timeout=3)
-                    except subprocess.TimeoutExpired:p.kill();p.wait()
-                    try:subprocess.run(args+['rm','-f',name],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=8,env=env(),creationflags=cf)
-                    except (OSError,subprocess.TimeoutExpired):reason='cleanup unconfirmed'
-                    try:p.wait(timeout=3)
-                    except subprocess.TimeoutExpired:p.kill();p.wait()
-        if reason or p.returncode or out.stat().st_size+err.stat().st_size>LIMIT:return {'passed':False,'error':reason or 'Container failed or output limit','expected':case['expected'],'stderr':read_prefix(err,800).decode('utf-8','replace')}
+    payload=json.dumps({'code':code,'function':fn,'args':case['args']},ensure_ascii=True).encode()
+    if len(payload)>65536:return {'passed':False,'error':'Input limit','expected':case['expected']}
+    p=None;reason=None;out=bytearray();err=bytearray();overflow=threading.Event();lock=threading.Lock();threads=[]
+    def drain(stream,dest):
         try:
-            actual=json.loads(read_prefix(out,LIMIT+1).decode('utf-8'));json_value(actual)
-            return {'passed':json.dumps(actual,sort_keys=True,ensure_ascii=False)==json.dumps(case['expected'],sort_keys=True,ensure_ascii=False),'actual':actual,'expected':case['expected']}
-        except (ValueError,UnicodeError,RecursionError):return {'passed':False,'error':'Expected one bounded JSON result','expected':case['expected']}
+            while True:
+                chunk=stream.read1(4096)
+                if not chunk:break
+                with lock:
+                    remaining=LIMIT-len(out)-len(err)
+                    dest.extend(chunk[:max(0,remaining)])
+                    if len(chunk)>remaining:overflow.set();break
+        except OSError:overflow.set()
+    def send():
+        try:p.stdin.write(payload);p.stdin.flush()
+        except (OSError,ValueError):pass
+        finally:p.stdin.close()
+    try:
+        p=subprocess.Popen(args+flags(name),stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env(),creationflags=cf)
+        threads=[threading.Thread(target=drain,args=(p.stdout,out),daemon=True),threading.Thread(target=drain,args=(p.stderr,err),daemon=True),threading.Thread(target=send,daemon=True)]
+        for t in threads:t.start()
+        start=time.monotonic()
+        while p.poll() is None:
+            if cancel() or time.monotonic()-start>seconds or overflow.is_set():
+                reason='cancelled' if cancel() else 'time/output limit';break
+            time.sleep(.05)
+    finally:
+        if p is not None:
+            if p.poll() is None:p.terminate()
+            try:p.wait(timeout=3)
+            except subprocess.TimeoutExpired:p.kill();p.wait()
+            for t in threads:t.join(2)
+            if any(t.is_alive() for t in threads):reason='pipe cleanup unconfirmed'
+            else:
+                p.stdout.close();p.stderr.close()
+            try:
+                cleanup=subprocess.run(args+['rm','-f',name],capture_output=True,text=True,timeout=8,env=env(),creationflags=cf)
+                if cleanup.returncode and 'no such container' not in cleanup.stderr.lower():reason='container cleanup unconfirmed'
+            except (OSError,subprocess.TimeoutExpired):reason='container cleanup unconfirmed'
+    if reason or p.returncode or overflow.is_set():return {'passed':False,'error':reason or 'Container failed or output limit','expected':case['expected'],'stderr':bytes(err[:800]).decode('utf-8','replace')}
+    try:
+        actual=json.loads(bytes(out).decode('utf-8'));json_value(actual)
+        return {'passed':json.dumps(actual,sort_keys=True,ensure_ascii=False)==json.dumps(case['expected'],sort_keys=True,ensure_ascii=False),'actual':actual,'expected':case['expected']}
+    except (ValueError,UnicodeError,RecursionError):return {'passed':False,'error':'Expected one bounded JSON result','expected':case['expected']}
 def verify(text,spec,cancel=lambda:False):
     spec=parse_spec(json.dumps(spec))
     f=chr(96)*3;blocks=re.findall(f+r'(?:python|py)[ \t]*\n(.*?)'+f,text,re.S|re.I)

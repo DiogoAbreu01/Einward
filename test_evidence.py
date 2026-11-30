@@ -14,9 +14,9 @@ class EvidenceTests(unittest.TestCase):
     def test_artifacts(self):
         with tempfile.TemporaryDirectory() as tmp:
             f=chr(96)*3; out=f+'python\nprint(1)\n'+f
-            j={'id':'test','goal':'Python code','team':'developer','steps':[{'text':out,'sha256':hashlib.sha256(out.encode()).hexdigest()}]}
+            j={'id':'a'*32,'goal':'Python code','team':'developer','steps':[{'text':out,'sha256':hashlib.sha256(out.encode()).hexdigest()}]}
             a=e.deliver(pathlib.Path(tmp),j)
-            self.assertEqual(len(a),3);self.assertTrue((pathlib.Path(tmp)/'test'/'artifact-01.py').exists())
+            self.assertEqual(len(a),3);self.assertTrue((pathlib.Path(tmp)/('a'*32)/'artifact-01.py').exists())
             self.assertTrue(all(x['passed'] for x in e.validate(j)['checks']))
     def test_missing_artifact(self):
         j={'team':'developer','goal':'Python code','steps':[{'text':'No code','sha256':hashlib.sha256(b'No code').hexdigest()}]}

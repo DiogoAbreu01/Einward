@@ -1,5 +1,6 @@
 """Bounded multi-team workflow. Plans are data; no tool or code execution."""
 import json,re,time,hashlib,uuid
+import private_storage as vault
 TEAMS=('developer','research','business','creator','auditor','data','universal')
 def parse(raw):
     if not isinstance(raw,str) or len(raw)>12000:raise ValueError('Invalid plan size.')
@@ -29,7 +30,7 @@ def make(goal,model,mode,plan):
     if not isinstance(goal,str) or not 1<=len(goal.strip())<=2000:raise ValueError('Invalid workflow goal.')
     return {'id':uuid.uuid4().hex,'team':'workflow','goal':goal.strip(),'model':model,'mode':mode,'plan':parse(json.dumps(plan)),'status':'queued','created':time.time(),'active':None,'steps':[],'tasks':{},'approved':False}
 def execute(w,core,gen=None):
-    gen=gen or core.generate
+    vault.job_id(w['id']);gen=gen or core.generate
     try:
         if not w.get('approved'):raise ValueError('Workflow requires explicit approval.')
         plan=parse(json.dumps(w['plan']))
@@ -69,8 +70,6 @@ def execute(w,core,gen=None):
         report=['# Workflow deliverables',w['goal'],'Human review required. No automatic external actions.']
         for t in plan:
             r=w['tasks'][t['id']];report+=['## '+t['id']+' — '+r['state'],r.get('output',r.get('reason',''))]
-        folder=core.ART/w['id'];folder.mkdir(exist_ok=True)
-        p=folder/'workflow.md';p.write_text('\n\n'.join(report),encoding='utf-8')
-        w['artifacts']=[{'name':p.name,'bytes':p.stat().st_size,'sha256':hashlib.sha256(p.read_bytes()).hexdigest()}]
+        folder=vault.job_dir(core.ART,w['id']);w['artifacts']=[vault.artifact(folder,'workflow.md','\n\n'.join(report))]
     except Exception as ex:w['status']='cancelled' if w.get('cancel') else 'failed';w['error']=str(ex)
     finally:w['active']=None;w['finished']=time.time();core.save(w)

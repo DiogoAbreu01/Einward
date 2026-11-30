@@ -1,19 +1,24 @@
 """Per-user installer for the native Windows beta; no administrator rights."""
 import os,sys,zipfile,shutil,hashlib,json,subprocess,tempfile
 from pathlib import Path
-VERSION='0.15.0-beta'
+VERSION='0.16.0-beta'
 ASSETS=Path(getattr(sys,'_MEIPASS',Path(__file__).resolve().parent))
 def extract_verified(archive,dest,expected):
     archive=Path(archive);dest=Path(dest).resolve()
     if hashlib.sha256(archive.read_bytes()).hexdigest().lower()!=expected.lower():raise ValueError('Package checksum mismatch.')
     with zipfile.ZipFile(archive) as z:
-        if z.testzip() is not None:raise ValueError('Package CRC failed.')
+        if len(z.infolist())>10000:raise ValueError('Too many archive members')
         if sum(i.file_size for i in z.infolist())>250*1024*1024:raise ValueError('Package exceeds size limit.')
+        seen=set()
         for i in z.infolist():
             p=Path(i.filename)
             if p.is_absolute() or '..' in p.parts or any(':' in x for x in p.parts) or (i.external_attr>>16)&0o170000==0o120000:raise ValueError('Unsafe archive member.')
             resolved=(dest/p).resolve()
             if not resolved.is_relative_to(dest):raise ValueError('Archive path escape.')
+            name=str(resolved).casefold()
+            if name in seen or any(x.endswith((' ','.')) for x in p.parts):raise ValueError('Duplicate or ambiguous archive path.')
+            seen.add(name)
+        if z.testzip() is not None:raise ValueError('Package CRC failed.')
         z.extractall(dest)
     if not (dest/'Einward'/'Einward.exe').is_file():raise ValueError('Executable missing.')
 def install(base,shortcut=True):

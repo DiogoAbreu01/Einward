@@ -1,4 +1,4 @@
-# Einward 0.15.0 beta
+# Einward 0.16.0 beta
 Native Windows local multi-agent application. Seven teams. No browser UI or paid inference API.
 ## Install
 Use EinwardSetup.exe (unsigned, per-user installer), or extract the complete portable ZIP and open Einward.exe. Install/start Ollama separately, or explicitly choose a trusted compatible llama-server.exe and GGUF file using the experimental backend selector. Download a local model in the app. Python is bundled; no models are distributed. Packaged versions store data in %LOCALAPPDATA%\Einward\data. Previous portable beta data is not automatically migrated.
@@ -40,3 +40,8 @@ The Products / licenses window displays individual team entitlements and runs an
 External beta feedback: [BETA-TESTING.md](BETA-TESTING.md). The private local checkout integration tests validate signed license retrieval and activation with temporary keys, not actual payments.
 
 For bounded arithmetic missions, the editor can add a Python fence to raw source only if the complete source passes the existing arithmetic verifier. Raw model output and hashes are preserved. The seven new synthetic Portuguese cases in validate_unseen_pt.py passed on Qwen 2B after this format correction; this is a small regression suite, not broad quality certification.
+
+## Security update 0.16
+The packaged Windows client uses user-scope DPAPI to protect newly saved mission records, workspace snapshots, internal delivery artifacts and note title/body/hash fields. In source/development mode the vault is intentionally plaintext unless enabled for Windows testing. Use Privacidade to migrate existing recognized app data after making a secure backup. Migration is per-file atomic and verifies decryption; old backups, unallocated disk space, metadata/filenames, and preexisting exports remain outside the vault. Copying the vault to another machine/account may not work. DPAPI cannot protect against malware or an administrator who can access the running user's session. Export only the selected mission after explicit confirmation; exported files are plaintext and potentially unsafe code/HTML. Do not automatically execute generated artifacts.
+Inference transport refuses proxies/redirects and bounds HTTP responses. Ollama is a separately managed runtime: keep it bound to loopback, use trusted local models, keep external engines patched and do not assume this app can enforce their network behavior. GGUF runtime logs are discarded rather than persisted. Optional Docker tests use bounded in-memory pipes rather than host plaintext temporary files. Container isolation and output checking are not proofs against arbitrary malicious code.
+Release build requires Python 3.14.10 in an isolated environment, verified official installer. The app installer remains unsigned until a legitimate publisher signing credential is configured.

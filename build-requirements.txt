@@ -1,9 +1,10 @@
 altgraph==0.17.5
 packaging==26.4
 pefile==2023.2.7
-pyinstaller==6.16.0
+pyinstaller==6.22.3
 pyinstaller-hooks-contrib==2026.10
 pywin32-ctypes==0.2.3
 cryptography==50.0.2
 cffi==2.1.1
 pycparser==3.12
+setuptools==84.2.1

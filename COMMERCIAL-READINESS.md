@@ -15,3 +15,6 @@ Activation service, product catalog UI, entry-point permission checks, and encry
 
 ## 0.15 regression
 The new seven-task Portuguese synthetic suite initially passed 6/7. The Developer raw code was correct but lacked a fence. A bounded formatting adapter now wraps only independently verified whole-source arithmetic functions and retains original evidence. Retest passed 7/7. Test-only refund reconciliation and delivery holds are source-only, not bundled as a public commerce service.
+
+## 0.16 security remediation
+Validated storage paths, direct bounded loopback transport, DPAPI vault for new packaged Windows data, explicit plaintext export, optional legacy migration, hardened Docker pipes, Python 3.14.10 and static-site CSP meta/referrer implemented. Existing plaintext data, runtime third-party security, Authenticode publisher signature and HTTP headers not configurable on GitHub Pages remain risks. The beta is not a production security certification.
