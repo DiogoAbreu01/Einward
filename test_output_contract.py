@@ -31,6 +31,13 @@ class ContractTests(unittest.TestCase):
     def test_plain_text(self):
         self.assertFalse(c.checks('{"slogan":"Privacidade local"}',{'plain_text':True})[0]['passed'])
         self.assertTrue(c.checks('Privacidade local',{'plain_text':True})[0]['passed'])
+    def test_internal_envelope(self):
+        x='{"text":"Privacidade local"}'
+        result=c.unwrap_text({'text':x,'sha256':hashlib.sha256(x.encode()).hexdigest()})
+        self.assertEqual(result['text'],'Privacidade local')
+        self.assertEqual(result['raw_model_output'],x)
+        self.assertEqual(result['sha256'],hashlib.sha256(result['text'].encode()).hexdigest())
+        self.assertEqual(c.unwrap_text({'text':'{"text":"hi","other":1}'})['text'],'{"text":"hi","other":1}')
     def test_schema(self):
         s=c.schema({'json_fields':{'ordem':'array'}})
         self.assertEqual(s['required'],['ordem']);self.assertFalse(s['additionalProperties'])

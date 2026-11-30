@@ -6,3 +6,6 @@
 
 ## 0.13 quality controls
 Output contracts, schema-constrained direct Ollama delivery, independent validation, bounded repair, and a deterministic simple gross-margin tool are implemented. The Portuguese synthetic suite remains a small regression set, not commercial certification. General financial advice, legal compliance, security of offline activation, installer signing, and independent hardware/user trials remain release gates. The beta remains unlocked; no payment provider, commercial terms or production signing keys have been configured.
+
+## Offline entitlement prototype
+Source-only Ed25519 verifier supports individual teams or bundles, optional expiry, and strict signed fields. Tests use ephemeral keys only. No production signing key, trusted issuer integration, activation UI or enforcement in the beta. Local clock rollback, copying of license files, and modification of a public-source client remain possible. Production signing, issuance, recovery, revocation, payment integration and commercial terms require explicit owner decisions.

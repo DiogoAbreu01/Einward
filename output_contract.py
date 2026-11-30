@@ -110,3 +110,23 @@ def schema(spec):
     fields=spec.get('json_fields')
     if not fields:return None
     return {'type':'object','properties':{k:({} if t=='any' else {'type':t}) for k,t in fields.items()},'required':list(fields),'additionalProperties':False}
+
+def describe(spec):
+    lines=[]
+    if spec.get('json_fields'):lines.append('Exact JSON fields and types: '+json.dumps(spec['json_fields'],ensure_ascii=False)+'. Never translate the field names.')
+    if spec.get('plain_text'):lines.append('Return the requested text itself, not a JSON object, not metadata, not a code block.')
+    if spec.get('single_line'):lines.append('One line only.')
+    if spec.get('max_words'):lines.append('At most '+str(spec['max_words'])+' words.')
+    if spec.get('required_words'):lines.append('Include these exact words: '+', '.join(spec['required_words'])+'.')
+    return ' '.join(lines)
+def text_envelope_schema():
+    return {'type':'object','properties':{'text':{'type':'string'}},'required':['text'],'additionalProperties':False}
+def unwrap_text(result):
+    # Preserve the original model output for audit; only unwrap a strict internal envelope.
+    try:
+        obj=parse_output(result['text'])
+        if set(obj)!={'text'} or not isinstance(obj['text'],str) or not obj['text'].strip():return result
+    except (ValueError,RecursionError):return result
+    import hashlib
+    raw=result['text'];out=obj['text'].strip()
+    return dict(result,raw_model_output=raw,raw_model_sha256=hashlib.sha256(raw.encode()).hexdigest(),text=out,sha256=hashlib.sha256(out.encode()).hexdigest())

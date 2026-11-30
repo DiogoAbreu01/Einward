@@ -30,3 +30,6 @@ GGUF header preflight and experimental bounded mmap benchmarks. The native app i
 Python 3.11 + Tk. Run python -m unittest -v and python desktop.py. Build with build_release.ps1 and pinned build requirements. validate_acceptance_pt.py runs seven synthetic Portuguese missions with objective expected outputs, arithmetic and format checks. It accepts an installed local model name. One task per team is not commercial certification; creative quality and broad scientific reasoning still require review.
 ## Limitations
 Beta only. No unrestricted host code execution, code signing, payments, SLA or third-party hardware certification. Local files stored without encryption. Source publicly viewable; copyright reserved, no open-source license granted pending owner's decision.
+
+## Licensing experiment
+The source includes offline_license.py, a prototype Ed25519 entitlement verifier and team permission checker. It is not connected to application access control. The beta is unlocked. Run the test suite in the build environment with pinned build-requirements.txt installed. No production keys are distributed or created.

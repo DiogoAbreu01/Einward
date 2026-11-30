@@ -85,6 +85,22 @@ def verify_delivery(job):
             checks.append({'check':f'Python syntax block {i+1}','passed':ok,'scope':'Syntax only; not executed'})
     return {'checks':checks,'quality':'requires_human_review','note':'Agent review is not independent proof. No generated code was executed; no external evidence was verified.'}
 def save(job): atomic(DATA/(job['id']+'.json'),job)
+def generate_final(gen,model,role,instruction,context,mode,job):
+    spec=job.get('output_contract',{})
+    if gen is generate:
+        if spec.get('json_fields'):return gen(model,role,instruction,context,mode,output_schema=contract.schema(spec))
+        if spec.get('plain_text'):
+            # The API transport may use JSON, while the delivered artifact must be plain text.
+            prompt='Create the actual requested text in the mission language, not the instructions or a description. Place only that text in the text field of the internal response. '+contract.describe(spec)
+            if spec.get('max_words',1000)<=20 and job['team']=='creator' and not job.get('inputs') and not job.get('memory_notes'):
+                # Short creative copy is easily distracted by long review transcripts.
+                prompt='Escreva somente o conteúdo criativo solicitado, sem explicações, comentários sobre as regras ou ressalvas. Use uma frase curta e natural. '+contract.describe(spec)
+                if spec.get('max_words'):prompt+=' Aim for '+str(max(1,spec['max_words']-2))+' words, not the maximum.'
+                context=job['goal']
+                if role=='Acceptance repair':prompt+=' The previous attempt failed. Create a NEW shorter alternative.'
+                return contract.unwrap_text(gen(model,role,prompt,context,mode,output_schema=contract.text_envelope_schema()))
+            return contract.unwrap_text(gen(model,role,prompt,job['goal']+'\n'+context,mode,output_schema=contract.text_envelope_schema()))
+    return gen(model,role,instruction,context,mode)
 def execute(job,gen=generate):
     team=TEAMS[job['team']]
     stages=[(team[2],'Write a short plan only. Respect user criteria. Maximum 80 words.'),(team[3],'Produce the actual requested artifact now. Do not repeat the plan. Use the computed facts verbatim. If asked for code, provide fenced code.'),(team[4],'Review only the draft. Give concise specific fixes, or say no changes needed. Computed facts are authoritative. Do not invent requirements.'),('Delivery editor','Output ONLY the final requested artifact, no plan or audit transcript. Follow required format and literal criteria. Computed facts are authoritative; if no measurements are supplied do not invent any numerical results or label invented values as computed. Never claim tests were run.')]
@@ -97,7 +113,7 @@ def execute(job,gen=generate):
             job['active']=role; save(job)
             budget={'eco':4300,'balanced':9500,'deep':18000}[job['mode']]; context=quality.context_for(job,i,budget)
             model=job.get('role_models',{}).get(router.ROLES[i],job['model'])
-            result=gen(model,role,instruction,context,job['mode'],output_schema=contract.schema(job.get('output_contract',{}))) if gen is generate and i==3 and job.get('output_contract',{}).get('json_fields') else gen(model,role,instruction,context,job['mode']); job['steps'].append(dict(result,role=role,model=model)); save(job)
+            result=generate_final(gen,model,role,instruction,context,job['mode'],job) if i==3 else gen(model,role,instruction,context,job['mode']); job['steps'].append(dict(result,role=role,model=model)); save(job)
         else:
             if job.get('output_contract',{}).get('finance') and not job.get('cancel'):
                 facts=contract.financial(job['output_contract']['finance'])
@@ -111,8 +127,7 @@ def execute(job,gen=generate):
                 correction=quality.context_for(job,4,budget)
                 model=job.get('role_models',{}).get('editor',job['model'])
                 instruction='Return only the corrected deliverable. Preserve exact requested language and JSON key spelling. Do not translate keys. Remove unsupported measurements, preserve user-supplied numbers, and satisfy these failed checks: '+ '; '.join(failed)
-                if gen is generate and job.get('output_contract',{}).get('json_fields'):result=gen(model,'Acceptance repair',instruction,correction,job['mode'],output_schema=contract.schema(job['output_contract']))
-                else:result=gen(model,'Acceptance repair',instruction,correction,job['mode'])
+                result=generate_final(gen,model,'Acceptance repair',instruction,correction,job['mode'],job)
                 original=job['steps'][-1]
                 job['steps'].append(dict(result,role='Acceptance repair',model=model))
                 if sum(not c['passed'] for c in quality.checks(job))>=len(failed):
