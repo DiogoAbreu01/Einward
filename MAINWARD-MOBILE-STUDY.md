@@ -27,3 +27,16 @@ Measure cold and warm time to first visible text, completion time, correctness o
 ## Portfolio scope
 
 Applied mobile systems engineering, local LLM inference, deterministic tools, resource-aware model selection, persistent task recovery and reproducible validation. No commercial readiness, precision percentage or cross-device performance claim is made until measured.
+
+## Follow-up validation (same day)
+
+The updated Android ARM64 debug APK built successfully, and 14 Windows regression tests passed in an isolated environment. USB installation was blocked by the physical device's user restriction, so Android inference and recovery remain unverified on hardware.
+
+A desktop Ollama probe used three identical short Portuguese requests per model (capital, unit conversion, constrained output). Both models returned all three expected answers. Observed total response times in seconds:
+
+| Model | First request including load | Second request | Third request |
+|---|---:|---:|---:|
+| Qwen3 1.7B | 6.91 | 0.31 | 0.20 |
+| Qwen3.5 4B | 37.23 | 0.52 | 0.45 |
+
+The first request was substantially faster for the smaller model in this single local experiment. These six observations do not establish general accuracy, performance on phones or readiness for sale. The measured results are specific to this PC, model state, prompt and runtime.
